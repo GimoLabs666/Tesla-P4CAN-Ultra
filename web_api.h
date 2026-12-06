@@ -4614,16 +4614,13 @@ static void httpSummonRangeUpdate(){bool enabled;if(!httpBoolArg("enabled",enabl
 static void httpUltraDriveStats(){ultraWifiTouch();server.send(200,"application/json",ultraDriveStatsJson());}
 static void httpUltraDriveUpdate(){
   ultraWifiTouch();
-  if(server.hasArg("kdEnabled")||server.hasArg("kdThreshold")||server.hasArg("kdHoldSec")||server.hasArg("kdUseBoost")||server.hasArg("kdRateDelta")||server.hasArg("kdMinKph")){
+  if(server.hasArg("kdEnabled")||server.hasArg("kdPreset")||server.hasArg("kdUseBoost")){
     bool on=uKdEnabled, bst=uKdUseBoost;
-    uint8_t thr=uKdThreshold, hold=uKdHoldSec, rate=uKdRateDelta, minV=uKdMinKph;
+    uint8_t preset=uKdPreset;
     if(server.hasArg("kdEnabled")) httpBoolArg("kdEnabled",on);
     if(server.hasArg("kdUseBoost")) httpBoolArg("kdUseBoost",bst);
-    if(server.hasArg("kdThreshold")) thr=(uint8_t)constrain(server.arg("kdThreshold").toInt(),50,95);
-    if(server.hasArg("kdHoldSec")) hold=(uint8_t)constrain(server.arg("kdHoldSec").toInt(),1,15);
-    if(server.hasArg("kdRateDelta")){ int rv=server.arg("kdRateDelta").toInt(); rate=rv<=0?0:(uint8_t)constrain(rv,15,45); }
-    if(server.hasArg("kdMinKph")) minV=(uint8_t)constrain(server.arg("kdMinKph").toInt(),0,40);
-    if(!ultraDriveSaveKickdown(on,thr,hold,bst,rate,minV)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+    if(server.hasArg("kdPreset")) preset=(uint8_t)constrain(server.arg("kdPreset").toInt(),0,2);
+    if(!ultraDriveSaveKickdown(on,preset,bst)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
   }
   int off=-1, esp=-1, bst=-1;
   bool b=false;

@@ -2,29 +2,21 @@
 // ─────────────────────────────────────────────────────────────
 // Tesla-P4CAN-Ultra — Pro Kickdown & Track Modes (Features 1, 5, 6)
 //
-// Pro Kickdown Algorithm (solves lag, mid-overtake jerk & false triggers):
-//   1) Dual Trigger (Depth + Rapid Stomp dP/dt):
-//      - Static depth: pedal >= kdThreshold (default 75%, range 50..95%)
-//      - Rapid stomp (optional, default ON): pedal >= 45% AND jumped by
-//        >= kdRateDelta (default 25%) within 220 ms -> triggers 200 ms earlier
-//        so overtaking has zero "Chill lag".
-//   2) Anti-Jerk Hysteresis Sustain:
-//      - Once ACTIVE, stays locked as long as pedal >= sustainPct (30%),
-//        continuously refreshing the hold timer so slight throttle modulation
-//        mid-overtake NEVER drops back to Chill!
-//      - Only starts exit countdown (kdHoldSec, default 3 s) once pedal drops
-//        below 30%, releasing seamlessly at low torque with zero jerk.
-//   3) Triple Safety Interlocks:
-//      - D gear only (0x118 DI_gear == 4)
-//      - Minimum speed gate (default >= 10 km/h, 0x257 DBC-verified -40 offset)
-//      - Instant release on Brake press (0x145 / 0x39D verified decoders + 0x118
-//        DI_brakePedalState) or AP engagement.
-//   4) Instant Preemptive Burst on P4_BODY 0x334 (UI_powertrainControl):
-//      - Uses the exact verified Tesla 0x334 format (bits 5..6 pedal map:
-//        0=Chill, 1=Sport/Standard, 2=Performance/Boost; bits 52..55 rolling
-//        counter; byte 7 additive checksum via teslaAdditiveChecksumPure).
-//      - Caches stock 0x334 template; on trigger fires 3 frames at 20 ms
-//        spacing immediately via ultraDriveTick(), then echoes stock 0x334.
+// 3 Intuitive Kickdown Presets (NVS persisted: ultra/kdPreset):
+//   0 = 柔和 (Gentle):     depth >= 82% OR stomp >= 55% (+35%/220ms), sustain 35%, hold 2s, min 15 km/h
+//   1 = 均衡 (Balanced):   depth >= 72% OR stomp >= 45% (+24%/220ms), sustain 28%, hold 3s, min 10 km/h
+//   2 = 激进 (Aggressive): depth >= 60% OR stomp >= 35% (+16%/220ms), sustain 22%, hold 5s, min  5 km/h
+//
+// Live Drive Mode Tracking (P4_BODY 0x334 UI_powertrainControl bits 5..6):
+//   0 = 舒适 (Chill)
+//   1 = 运动 / 标准 (Sport / Standard)
+//   2 = 狂暴 / 性能 (Performance / Boost)
+//   255 = 未读取 (no 0x334 observed yet)
+//
+// Triple Safety Interlocks:
+//   - D gear only (0x118 DI_gear == 4)
+//   - Minimum speed floor per preset
+//   - Instant release on Brake press (0x145 / 0x39D / 0x118) or AP / Summon
 // ─────────────────────────────────────────────────────────────
 
 #include <Arduino.h>
@@ -32,25 +24,36 @@
 #include "pedal_map_session_pure.h"
 #include "lighting/lighting_reference_pure.h"
 
-#define ULTRA_DRV_NS          "ultra"
-#define ULTRA_DRV_KEY_KD_ON   "kdOn"
-#define ULTRA_DRV_KEY_KD_THR  "kdThr"
-#define ULTRA_DRV_KEY_KD_HOLD "kdHold"
-#define ULTRA_DRV_KEY_KD_BST  "kdBst"
-#define ULTRA_DRV_KEY_KD_RATE "kdRate"   // 0=off, 15..45% delta/200ms (default 25)
-#define ULTRA_DRV_KEY_KD_MINV "kdMinV"   // min speed km/h (default 10)
+#define ULTRA_DRV_NS           "ultra"
+#define ULTRA_DRV_KEY_KD_ON    "kdOn"
+#define ULTRA_DRV_KEY_KD_MODE  "kdPreset" // 0=柔和, 1=均衡(default), 2=激进
+#define ULTRA_DRV_KEY_KD_BST   "kdBst"
 
 static portMUX_TYPE ultraDrvMux = portMUX_INITIALIZER_UNLOCKED;
 
+struct UltraKdPresetSpec {
+  uint8_t depthPct;     // static pedal depth threshold (%)
+  uint8_t rateMinPct;   // min pedal depth for rapid stomp (%)
+  uint8_t rateDeltaPct; // pedal jump within 220 ms (%)
+  uint8_t sustainPct;   // hysteresis sustain floor (%)
+  uint8_t holdSec;      // post-release hold countdown (s)
+  uint8_t minKph;       // min speed safety floor (km/h)
+};
+
+static inline UltraKdPresetSpec ultraKdPresetSpec(uint8_t preset) {
+  switch (preset) {
+    case 0:  return {82u, 55u, 35u, 35u, 2u, 15u}; // 柔和
+    case 2:  return {60u, 35u, 16u, 22u, 5u,  5u}; // 激进
+    default: return {72u, 45u, 24u, 28u, 3u, 10u}; // 均衡 (1)
+  }
+}
+
 // Kickdown config (NVS persisted)
 static volatile bool     uKdEnabled = false;
-static volatile uint8_t  uKdThreshold = 75;   // 50..95 %
-static volatile uint8_t  uKdHoldSec = 3;      // 1..15 s
-static volatile bool     uKdUseBoost = false; // false=Standard/Sport(1), true=Performance/Boost(2)
-static volatile uint8_t  uKdRateDelta = 25;   // 0=off, 15..45 % per 200 ms
-static volatile uint8_t  uKdMinKph = 10;      // 0..40 km/h safety floor
+static volatile uint8_t  uKdPreset = 1;       // 0=柔和, 1=均衡, 2=激进
+static volatile bool     uKdUseBoost = false; // false=运动(1), true=狂暴(2)
 
-// Kickdown runtime state
+// Kickdown & vehicle telemetry state
 static volatile bool     uKdActive = false;
 static volatile bool     uKdHolding = false;  // true while counting down below sustain
 static volatile uint32_t uKdHoldStartMs = 0;
@@ -62,7 +65,11 @@ static volatile uint32_t uKdBrakeMs = 0;
 static volatile uint32_t uKdTriggers = 0;
 static volatile uint8_t  uKdLastTriggerKind = 0; // 0=none, 1=depth, 2=rate
 
-// 220 ms pedal history ring for dP/dt stomp detection (8 samples)
+// Live vehicle drive mode (0=舒适, 1=运动, 2=狂暴, 255=未读取)
+static volatile uint8_t  uStockDriveMode = 255;
+static volatile uint32_t uStockDriveModeMs = 0;
+
+// 220 ms pedal history ring for rapid-stomp detection (8 samples)
 struct UltraPedalSample { uint32_t ms; uint8_t pct; };
 static UltraPedalSample  uPedalHist[8] = {};
 static uint8_t           uPedalHistIdx = 0;
@@ -89,49 +96,30 @@ static void ultraDriveLoad() {
   Preferences p;
   if (!p.begin(ULTRA_DRV_NS, true)) return;
   const bool on = p.getBool(ULTRA_DRV_KEY_KD_ON, false);
-  uint8_t thr = p.getUChar(ULTRA_DRV_KEY_KD_THR, 75);
-  uint8_t hold = p.getUChar(ULTRA_DRV_KEY_KD_HOLD, 3);
+  uint8_t preset = p.getUChar(ULTRA_DRV_KEY_KD_MODE, 1);
   const bool bst = p.getBool(ULTRA_DRV_KEY_KD_BST, false);
-  uint8_t rate = p.getUChar(ULTRA_DRV_KEY_KD_RATE, 25);
-  uint8_t minV = p.getUChar(ULTRA_DRV_KEY_KD_MINV, 10);
   p.end();
-  if (thr < 50) thr = 50; else if (thr > 95) thr = 95;
-  if (hold < 1) hold = 1; else if (hold > 15) hold = 15;
-  if (rate != 0 && rate < 15) rate = 15; else if (rate > 45) rate = 45;
-  if (minV > 40) minV = 40;
+  if (preset > 2u) preset = 1u;
   portENTER_CRITICAL(&ultraDrvMux);
   uKdEnabled = on;
-  uKdThreshold = thr;
-  uKdHoldSec = hold;
+  uKdPreset = preset;
   uKdUseBoost = bst;
-  uKdRateDelta = rate;
-  uKdMinKph = minV;
   portEXIT_CRITICAL(&ultraDrvMux);
 }
 
-static bool ultraDriveSaveKickdown(bool on, uint8_t thr, uint8_t hold, bool bst,
-                                   uint8_t rate, uint8_t minV) {
-  if (thr < 50) thr = 50; else if (thr > 95) thr = 95;
-  if (hold < 1) hold = 1; else if (hold > 15) hold = 15;
-  if (rate != 0 && rate < 15) rate = 15; else if (rate > 45) rate = 45;
-  if (minV > 40) minV = 40;
+static bool ultraDriveSaveKickdown(bool on, uint8_t preset, bool bst) {
+  if (preset > 2u) preset = 1u;
   Preferences p;
   if (!p.begin(ULTRA_DRV_NS, false)) return false;
-  bool ok = p.putBool(ULTRA_DRV_KEY_KD_ON, on) == sizeof(bool) &&
-            p.putUChar(ULTRA_DRV_KEY_KD_THR, thr) == 1 &&
-            p.putUChar(ULTRA_DRV_KEY_KD_HOLD, hold) == 1 &&
-            p.putBool(ULTRA_DRV_KEY_KD_BST, bst) == sizeof(bool) &&
-            p.putUChar(ULTRA_DRV_KEY_KD_RATE, rate) == 1 &&
-            p.putUChar(ULTRA_DRV_KEY_KD_MINV, minV) == 1;
+  const bool ok = p.putBool(ULTRA_DRV_KEY_KD_ON, on) == sizeof(bool) &&
+                  p.putUChar(ULTRA_DRV_KEY_KD_MODE, preset) == 1 &&
+                  p.putBool(ULTRA_DRV_KEY_KD_BST, bst) == sizeof(bool);
   p.end();
   if (ok) {
     portENTER_CRITICAL(&ultraDrvMux);
     uKdEnabled = on;
-    uKdThreshold = thr;
-    uKdHoldSec = hold;
+    uKdPreset = preset;
     uKdUseBoost = bst;
-    uKdRateDelta = rate;
-    uKdMinKph = minV;
     if (!on) { uKdActive = false; uKdHolding = false; uKdPreemptLeft = 0; }
     portEXIT_CRITICAL(&ultraDrvMux);
   }
@@ -156,6 +144,27 @@ static void ultraDriveSetModes(int offroad, int espOff, int boost) {
   portEXIT_CRITICAL(&ultraDrvMux);
 }
 
+// Compute effective drive mode currently applied to the vehicle:
+//   0 = 舒适 (Chill), 1 = 运动 (Sport/Standard), 2 = 狂暴 (Performance/Boost), 255 = 未知
+static uint8_t ultraDriveEffectiveModeSnapshot(uint8_t &stockOut) {
+  portENTER_CRITICAL(&ultraDrvMux);
+  const uint8_t stock = uStockDriveMode;
+  const bool kdAct = uKdEnabled && uKdActive;
+  const bool kdBst = uKdUseBoost;
+  const bool bst = uBoostOn;
+  portEXIT_CRITICAL(&ultraDrvMux);
+
+  portENTER_CRITICAL(&stateMux);
+  const bool apOrSummon = gateAPActive || gateSummoning;
+  portEXIT_CRITICAL(&stateMux);
+
+  stockOut = stock;
+  if (!apOrSummon && (bst || kdAct)) {
+    return (bst || kdBst) ? PEDAL_MAP_RAW_PERFORMANCE : PEDAL_MAP_RAW_SPORT;
+  }
+  return stock;
+}
+
 static void ultraDriveSend334(const uint8_t *tpl, uint8_t dlc, bool forceBoost, uint32_t epoch) {
   if (!tpl || dlc != 8u) return;
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
@@ -167,10 +176,6 @@ static void ultraDriveSend334(const uint8_t *tpl, uint8_t dlc, bool forceBoost, 
     out.can_id = 0x334u;
     out.can_dlc = 8u;
     memcpy(out.data, tpl, 8u);
-    // Exact verified UI_powertrainControl 0x334 layout (vehicle_logic.h:1805):
-    //   bits 5..6   = UI_pedalMap (0=Chill, 1=Sport/Standard, 2=Performance/Boost)
-    //   bits 52..55 = 4-bit rolling counter
-    //   byte 7      = teslaAdditiveChecksumPure(0x334, data)
     const uint8_t targetRaw = forceBoost ? PEDAL_MAP_RAW_PERFORMANCE : PEDAL_MAP_RAW_SPORT;
     out.data[0] = (uint8_t)((out.data[0] & 0x9Fu) | ((targetRaw & 0x03u) << 5));
     portENTER_CRITICAL(&ultraDrvMux);
@@ -231,10 +236,7 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  // 0x118 ID118DriveSystemStatus on P4_BODY / P4_CHASSIS:
-  //   DI_brakePedalState : 19|2@1+ (1=ON)
-  //   DI_gear            : 21|3@1+ (1=P, 2=R, 3=N, 4=D; 0=INVALID, 7=SNA)
-  //   DI_accelPedalPos   : 32|8@1+ (0.4%, 255=SNA)
+  // 0x118 ID118DriveSystemStatus on P4_BODY / P4_CHASSIS
   if ((bus == P4_BODY || bus == P4_CHASSIS) && id == 0x118u && dlc == 8u) {
     const uint8_t gear = (uint8_t)((data[2] >> 5) & 0x07u);
     if (gear == 0u || gear == 7u || data[4] == 255u) return;
@@ -247,6 +249,7 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     portEXIT_CRITICAL(&stateMux);
 
     portENTER_CRITICAL(&ultraDrvMux);
+    const UltraKdPresetSpec sp = ultraKdPresetSpec(uKdPreset);
     uKdGear = gear;
     uKdPedalPct = pct;
 
@@ -257,7 +260,6 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
       uPedalHistIdx = (uint8_t)((uPedalHistIdx + 1u) & 7u);
     }
 
-    // Compute max pedal jump within last 220 ms for rapid stomp detection
     uint8_t minRecent = pct;
     for (uint8_t i = 0; i < 8u; ++i) {
       if (uPedalHist[i].ms != 0 && (uint32_t)(ms - uPedalHist[i].ms) <= 220u) {
@@ -272,28 +274,26 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
       uKdHolding = false;
       uKdPreemptLeft = 0;
     } else {
-      const bool depthHit = pct >= uKdThreshold;
-      const bool rateHit = (uKdRateDelta > 0u) && (pct >= 45u) && (delta200 >= uKdRateDelta);
-      const bool speedOk = uKdSpeedKph >= uKdMinKph;
+      const bool depthHit = pct >= sp.depthPct;
+      const bool rateHit = (pct >= sp.rateMinPct) && (delta200 >= sp.rateDeltaPct);
+      const bool speedOk = uKdSpeedKph >= sp.minKph;
       if (!uKdActive) {
         if (speedOk && (depthHit || rateHit)) {
           uKdActive = true;
           uKdHolding = false;
           uKdTriggers++;
           uKdLastTriggerKind = depthHit ? 1u : 2u;
-          uKdPreemptLeft = 3u; // fire 3 immediate preemptive 0x334 frames
+          uKdPreemptLeft = 3u;
           uKdPreemptLastMs = 0;
         }
       } else {
-        // Hysteresis sustain: keep active seamlessly while pedal >= 30%
-        const uint8_t sustainPct = uKdThreshold > 45u ? 30u : 20u;
-        if (pct >= sustainPct) {
+        if (pct >= sp.sustainPct) {
           uKdHolding = false;
         } else {
           if (!uKdHolding) {
             uKdHolding = true;
             uKdHoldStartMs = ms;
-          } else if ((uint32_t)(ms - uKdHoldStartMs) >= (uint32_t)uKdHoldSec * 1000u) {
+          } else if ((uint32_t)(ms - uKdHoldStartMs) >= (uint32_t)sp.holdSec * 1000u) {
             uKdActive = false;
             uKdHolding = false;
           }
@@ -338,8 +338,7 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  // 0x334 UI_powertrainControl on P4_BODY: validate checksum, ignore own echo,
-  // cache stock template, and echo patched frame while Kickdown or Boost is active.
+  // 0x334 UI_powertrainControl on P4_BODY: read stock drive mode & echo when active
   if (bus == P4_BODY && id == 0x334u && dlc == 8u) {
     if (data[7] != teslaAdditiveChecksumPure(0x334u, data)) return;
     portENTER_CRITICAL(&ultraDrvMux);
@@ -350,13 +349,17 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
       u334TplDlc = 8u;
       u334TplMs = ms;
       u334Counter = (uint8_t)((data[6] >> 4) & 0x0Fu);
+      const uint8_t rawMode = (uint8_t)((data[0] >> 5) & 0x03u);
+      if (rawMode <= PEDAL_MAP_RAW_PERFORMANCE) {
+        uStockDriveMode = rawMode;
+        uStockDriveModeMs = ms ? ms : 1u;
+      }
     }
     const bool boost = uBoostOn;
     const bool kd = uKdEnabled && uKdActive;
     const bool kdBoost = uKdUseBoost;
     portEXIT_CRITICAL(&ultraDrvMux);
     if (isEcho || (!boost && !kd)) return;
-    // Never fight AP Drive Profile or active Summon on 0x334
     portENTER_CRITICAL(&stateMux);
     const bool apOrSummon = gateAPActive || gateSummoning;
     portEXIT_CRITICAL(&stateMux);
@@ -387,27 +390,46 @@ static void ultraDriveTick() {
 }
 
 static String ultraDriveStatsJson() {
+  const uint32_t now = (uint32_t)millis();
   portENTER_CRITICAL(&ultraDrvMux);
   const bool kdOn = uKdEnabled, kdAct = uKdActive, kdHold = uKdHolding, kdBst = uKdUseBoost;
-  const uint8_t thr = uKdThreshold, hold = uKdHoldSec, rate = uKdRateDelta, minV = uKdMinKph;
+  const uint8_t preset = uKdPreset;
+  const UltraKdPresetSpec sp = ultraKdPresetSpec(preset);
   const uint8_t ped = uKdPedalPct, gear = uKdGear, trigKind = uKdLastTriggerKind;
   const uint16_t kph = uKdSpeedKph;
   const uint32_t trig = uKdTriggers;
+  const bool brk = uKdBrakePressed && (uint32_t)(now - uKdBrakeMs) <= 500u;
+  uint32_t holdRemMs = 0;
+  if (kdAct && kdHold) {
+    const uint32_t lim = (uint32_t)sp.holdSec * 1000u;
+    const uint32_t el = (uint32_t)(now - uKdHoldStartMs);
+    holdRemMs = el < lim ? (lim - el) : 0u;
+  }
   const bool off = uOffroadOn, esp = uEspOffOn, bst = uBoostOn;
   const uint8_t b2b6 = u2b6Burst;
   portEXIT_CRITICAL(&ultraDrvMux);
+
+  portENTER_CRITICAL(&stateMux);
+  const bool apOn = gateAPActive;
+  portEXIT_CRITICAL(&stateMux);
+
+  uint8_t stockMode = 255;
+  const uint8_t activeMode = ultraDriveEffectiveModeSnapshot(stockMode);
+
   String json;
   JsonWriterArduino jw(json);
   jw.boolean("ok", true);
   jw.boolean("kdEnabled", kdOn);
+  jw.u32("kdPreset", preset);       // 0=柔和, 1=均衡, 2=激进
   jw.boolean("kdActive", kdAct);
   jw.boolean("kdHolding", kdHold);
-  jw.u32("kdThreshold", thr);
-  jw.u32("kdHoldSec", hold);
-  jw.u32("kdRateDelta", rate);
-  jw.u32("kdMinKph", minV);
+  jw.u32("kdHoldRemMs", holdRemMs);
   jw.boolean("kdUseBoost", kdBst);
   jw.u32("kdTriggerKind", trigKind);
+  jw.u32("stockMode", stockMode);   // 0=舒适, 1=运动, 2=狂暴, 255=未读取
+  jw.u32("activeMode", activeMode); // 0=舒适, 1=运动, 2=狂暴, 255=未读取
+  jw.boolean("brakePressed", brk);
+  jw.boolean("apActive", apOn);
   jw.u32("pedalPct", ped);
   jw.u32("speedKph", kph);
   jw.u32("gear", gear);

@@ -335,6 +335,9 @@ static String ultraHudStatsJson() {
   const bool tempOk = uBattTempSeen;
   portEXIT_CRITICAL(&ultraBattMux);
 
+  uint8_t stockMode = 255;
+  const uint8_t driveMode = ultraDriveEffectiveModeSnapshot(stockMode);
+
   char buf[24];
   String json;
   JsonWriterArduino jw(json);
@@ -343,6 +346,8 @@ static String ultraHudStatsJson() {
   jw.u32("gear", gear);
   jw.u32("pedalPct", pedal);
   jw.boolean("kdActive", kdAct);
+  jw.u32("driveMode", driveMode); // 0=舒适, 1=运动, 2=狂暴, 255=未知
+  jw.u32("stockMode", stockMode);
   jw.boolean("apActive", apAct);
   jw.u32("dasState", dasValid ? dasSt : 0u);
   jw.u32("turn", turnDir); // 0=off, 1=left, 2=right, 3=hazard/both
