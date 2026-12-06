@@ -894,7 +894,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
     if(path.startsWith('/api/lab/driver-window/'))return send({ok:true,supported:model!==6&&topology===2,available:topology===2,pending:false,framesSent:0,requests:0,completed:0,txOk:0,txFail:0,blocked:0,availability:'READY',lastResult:'DEMO'});
     if(path==='/api/nag/h-profile/stats')return send({ok:true,config:{},presets:[],editable:true});
     if(path==='/api/ota/status')return send({ok:true,busy:false,state:'IDLE'});
-    if(path==='/api/sys'||path==='/api/system/stats')return send({fwVersion:'v3.40.0-Ultra (模拟)',uptime:125000,freeHeap:180000});
+    if(path==='/api/sys'||path==='/api/system/stats')return send({fwVersion:'v3.40.1-Ultra (模拟)',uptime:125000,freeHeap:180000});
     if(/\.(csv|txt|bin)$/.test(path))return new Response(path.endsWith('.csv')?'timestamp,bus,id,data\n0,DEMO,0x339,0000000000000000\n':'Offline demo — no vehicle data',{status:200});
 
     if(routePath==='/api/profile/status')return send(profile);
@@ -945,8 +945,8 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
       if(groups==='home-fast')return send({fast:homeFast,...(u.searchParams.has('slow')?{slow:homeSlow}:{})});
       if(groups==='home-slow')return send(homeSlow);
       if(groups==='lab-lite')return send({r79,alc:{alcValid:true,alcRaw:apActive?8:0,alcAgeMs:10,lane239Valid:true,lane239AgeMs:14,leftLaneExists:1,leftLineUsageRaw:2,leftForkRaw:0,rightLaneExists:1,rightLineUsageRaw:2,rightForkRaw:0},dmsNag:driverMonitoring});
-      if(groups==='settings-lite')return send({system:{fwVersion:'v3.40.0-Ultra (模拟)'},blink:{delayMs:300},summon:{sessionActive:false},s3xy,lab3f8:{alcMode:0},r79});
-      if(groups==='system')return send({system:{fwVersion:'v3.40.0-Ultra (模拟)'}});
+      if(groups==='settings-lite')return send({system:{fwVersion:'v3.40.1-Ultra (模拟)'},blink:{delayMs:300},summon:{sessionActive:false},s3xy,lab3f8:{alcMode:0},r79});
+      if(groups==='system')return send({system:{fwVersion:'v3.40.1-Ultra (模拟)'}});
       return send({});
     }
     return send({ok:true});

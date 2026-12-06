@@ -356,6 +356,11 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     const bool kdBoost = uKdUseBoost;
     portEXIT_CRITICAL(&ultraDrvMux);
     if (isEcho || (!boost && !kd)) return;
+    // Never fight AP Drive Profile or active Summon on 0x334
+    portENTER_CRITICAL(&stateMux);
+    const bool apOrSummon = gateAPActive || gateSummoning;
+    portEXIT_CRITICAL(&stateMux);
+    if (apOrSummon) return;
     ultraDriveSend334(data, 8u, boost || kdBoost, epoch);
   }
 }

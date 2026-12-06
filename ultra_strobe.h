@@ -30,6 +30,7 @@ static volatile bool     uStrobeRunning = false;
 static volatile bool     uStrobeHoldToRun = false; // true when active via short+long with sec==0
 static uint32_t          uStrobeStartMs = 0;
 static uint32_t          uStrobeLevelMs = 0;
+static uint32_t          uStrobeTxBeatMs = 0;
 static bool              uStrobePullHigh = true;
 static uint32_t          uStrobeGestureAtMs = 0;
 
@@ -133,7 +134,9 @@ static void ultraStrobeObserve(uint8_t bus, uint32_t id, uint8_t dlc,
   memcpy(uStrobeTpl, data, 4);
   uStrobeTplValid = true;
   uStrobeTplMs = ms;
-  if (!uStrobeRunning) uStrobeCounter = ctr;
+  // Always keep rolling counter synced to the real SCCM 0x249 stream so VCFRONT
+  // never rejects our strobe frames for stale/out-of-sequence counters!
+  uStrobeCounter = ctr;
 
   const uint8_t dir = (data[1] >> 4) & 0x03u; // 1 = PULL (flash), 2 = PUSH (highbeam)
   const bool pulled = (dir == 1u);
@@ -233,13 +236,21 @@ static void ultraStrobeTick() {
     portEXIT_CRITICAL(&ultraStrobeMux);
     return;
   }
-  if (uStrobeLevelMs != 0 && (uint32_t)(now - uStrobeLevelMs) < 70u) {
+  // Toggle high/low level every 70 ms (~7 Hz square wave).
+  // Re-assert the active level every 20 ms so even while the driver physically
+  // holds the stalk pulled back (Mode 0 release-to-stop), our IDLE (0x00) frames
+  // cleanly override stock PULL during the 70 ms OFF half-cycle!
+  if (uStrobeLevelMs == 0 || (uint32_t)(now - uStrobeLevelMs) >= 70u) {
+    if (uStrobeLevelMs != 0) uStrobePullHigh = !uStrobePullHigh;
+    uStrobeLevelMs = now ? now : 1u;
+    uStrobeTxBeatMs = 0;
+  }
+  if (uStrobeTxBeatMs != 0 && (uint32_t)(now - uStrobeTxBeatMs) < 20u) {
     portEXIT_CRITICAL(&ultraStrobeMux);
     return;
   }
   const bool pull = uStrobePullHigh;
-  uStrobePullHigh = !uStrobePullHigh;
-  uStrobeLevelMs = now ? now : 1u;
+  uStrobeTxBeatMs = now ? now : 1u;
   uStrobeCounter = (uint8_t)((uStrobeCounter + 1u) & 0x0Fu);
   uint8_t frame[4] = {0, 0, 0, 0};
   if (uStrobeTplValid && (uint32_t)(now - uStrobeTplMs) <= 1500u) {

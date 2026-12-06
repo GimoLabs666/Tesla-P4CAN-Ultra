@@ -2,19 +2,24 @@
 // ─────────────────────────────────────────────────────────────
 // Tesla-P4CAN-Ultra — Read-Only Battery Health / SoH Monitor (Feature 2)
 //   100% passive BMS listener on P4_BODY (VehicleBus, zero CAN TX):
-//     - 0x132 ID132HVBattAmpVolt:
+//     - 0x132 BMS_hvBusStatus:
 //         BattVoltage132       : 0|16@1+  (0.01, 0) V
-//         SmoothBattCurrent132 : 16|16@1- (-0.1, 0) A  (negative = discharge, positive = regen/charge)
-//     - 0x292 ID292BMS_SOC:
+//         SmoothBattCurrent132 : 16|16@1- (raw signed * 0.1 A:
+//                                negative = discharge, positive = regen/charge,
+//                                verified against Battery-Emulator real packs)
+//     - 0x292 BMS_socStatus:
 //         SOCUI292                     : 10|10@1+ (0.1, 0) %   (exact car-screen SOC!)
-//         BattBeginningOfLifeEnergy292 : 40|10@1+ (0.1, 0) kWh (factory BoL pack capacity)
-//     - 0x352 ID352BMS_energyStatus (ALL 4 energy signals are 11-bit!):
-//         BMS_nominalFullPackEnergy   : 0|11@1+  (0.1, 0) kWh
-//         BMS_nominalEnergyRemaining  : 11|11@1+ (0.1, 0) kWh
-//         BMS_expectedEnergyRemaining : 22|11@1+ (0.1, 0) kWh
-//         BMS_idealEnergyRemaining    : 33|11@1+ (0.1, 0) kWh
-//         BMS_energyBuffer            : 55|8@1+  (0.1, 0) kWh
-//     - 0x332 ID332BattBrickMinMax:
+//         BattBeginningOfLifeEnergy292 : 40|10@1+ (0.1, 0) kWh (legacy BoL capacity)
+//     - 0x392 BMS_packConfig (mux 1):
+//         New-FW Beginning of Life     : 40|10@1+ (0.1, 0) kWh (2022+ BoL capacity)
+//     - 0x352 BMS_energyStatus (AUTO-DETECTS BOTH 2021+ MUXED & <2021 LEGACY!):
+//         * Newer BMS (2021+/2022+, mux = d[0] & 0x03):
+//             mux 0: d[2..3] full (0.02 kWh), d[4..5] rem (0.02 kWh), d[6..7] ideal (0.02 kWh)
+//             mux 1: d[2..3] buffer (0.01 kWh), d[4..5] expected (0.02 kWh)
+//             mux 2: auxiliary (ignored)
+//         * Legacy BMS (<2021, non-mux):
+//             11-bit fields at 0|11, 11|11, 22|11, 33|11 (0.1 kWh) & 55|8 buffer (0.1 kWh)
+//     - 0x332 BMS_bmbMinMax:
 //         Mux 0: byte2 max temp (0.5 C - 40), byte3 min temp (0.5 C - 40)
 //         Mux 1: 2|12@1+ max cell (2 mV/bit), 16|12@1+ min cell (2 mV/bit)
 // ─────────────────────────────────────────────────────────────
@@ -36,8 +41,10 @@ static volatile bool     uBatt292Seen = false;
 static volatile uint32_t uBatt292Ms = 0;
 static volatile uint16_t uBattSocUiX10 = 0;    // 0..1000 (0.0..100.0 % exact screen SOC)
 static volatile uint16_t uBattBolKwhX10 = 0;   // 0.1 kWh factory BoL energy from BMS
+static volatile bool     uBattBolFrom392 = false;
 
 static volatile bool     uBatt352Seen = false;
+static volatile bool     uBatt352MuxMode = false; // latched true once muxed 0x352 detected
 static volatile uint32_t uBatt352Ms = 0;
 static volatile uint16_t uBattFullKwhX10 = 0;  // 0.1 kWh
 static volatile uint16_t uBattRemKwhX10 = 0;   // 0.1 kWh
@@ -99,8 +106,8 @@ static inline double ultraBatteryComputeSocPctLocked() {
 
 static void ultraBatteryObserve(uint8_t bus, uint32_t id, uint8_t dlc,
                                 const uint8_t *d, uint32_t ms) {
-  // All BMS telemetry frames (0x132, 0x292, 0x352, 0x332) live strictly on
-  // P4_BODY (physical CAN1 = VehicleBus on both Standard 3/Y and Model Y L).
+  // All BMS telemetry frames (0x132, 0x292, 0x392, 0x352, 0x332) live strictly
+  // on P4_BODY (physical CAN1 = VehicleBus on both Standard 3/Y and Model Y L).
   if (!d || bus != P4_BODY) return;
 
   if (id == 0x132u && dlc == 8u) {
@@ -109,10 +116,10 @@ static void ultraBatteryObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     if (rawV >= 15000u && rawV <= 55000u) {
       portENTER_CRITICAL(&ultraBattMux);
       uBattVoltMv = (int32_t)rawV * 10;
-      // Model3CAN.dbc SmoothBattCurrent132 scale is -0.1 A/bit:
-      //   positive raw -> discharge (negative current & power)
-      //   negative raw -> regen / charging (positive current & power)
-      uBattCurrMa = -(int32_t)rawI * 100;
+      // Verified against real Tesla packs (Battery-Emulator TESLA-BATTERY.cpp):
+      //   rawI < 0 -> discharging (-A, -kW)
+      //   rawI > 0 -> regen / charging (+A, +kW)
+      uBattCurrMa = (int32_t)rawI * 100;
       uBatt132Ms = ms;
       uBatt132Seen = true;
       portEXIT_CRITICAL(&ultraBattMux);
@@ -128,7 +135,7 @@ static void ultraBatteryObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     if (socUi <= 1000u) {
       portENTER_CRITICAL(&ultraBattMux);
       uBattSocUiX10 = socUi;
-      if (bol >= 300u && bol <= 1022u) uBattBolKwhX10 = bol;
+      if (bol >= 300u && bol <= 1022u && !uBattBolFrom392) uBattBolKwhX10 = bol;
       uBatt292Ms = ms;
       uBatt292Seen = true;
       portEXIT_CRITICAL(&ultraBattMux);
@@ -136,16 +143,67 @@ static void ultraBatteryObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
+  // 0x392 BMS_packConfig mux 1: newer Tesla FW (2022+) Beginning-of-Life capacity
+  if (id == 0x392u && dlc == 8u && d[0] == 1u) {
+    const uint16_t bol = (uint16_t)(((uint16_t)(d[6] & 0x03u) << 8) | d[5]);
+    if (bol >= 300u && bol <= 1022u) {
+      portENTER_CRITICAL(&ultraBattMux);
+      uBattBolKwhX10 = bol;
+      uBattBolFrom392 = true;
+      portEXIT_CRITICAL(&ultraBattMux);
+    }
+    return;
+  }
+
   if (id == 0x352u && dlc == 8u) {
+    // Auto-detect 2021+/2022+ multiplexed 0x352 vs legacy <2021 un-multiplexed 0x352:
+    //   In newer BMS, d[0] is the mux index (0, 1, or 2; upper 6 bits are 0).
+    //   In legacy BMS, d[0] holds nominalFullPackEnergy low 8 bits (e.g. 600 -> 0x58).
+    const bool looksMuxed = ((d[0] & 0xFCu) == 0u) && (d[0] <= 2u);
+    if (looksMuxed || uBatt352MuxMode) {
+      const uint8_t mux = d[0] & 0x03u;
+      if (mux == 0u) {
+        const uint16_t fullRaw  = (uint16_t)d[2] | ((uint16_t)d[3] << 8); // 0.02 kWh
+        const uint16_t remRaw   = (uint16_t)d[4] | ((uint16_t)d[5] << 8); // 0.02 kWh
+        const uint16_t idealRaw = (uint16_t)d[6] | ((uint16_t)d[7] << 8); // 0.02 kWh
+        // Plausibility: full pack 20.0..140.0 kWh (raw 1000..7000)
+        if (fullRaw >= 1000u && fullRaw <= 7000u && remRaw <= fullRaw + 500u) {
+          portENTER_CRITICAL(&ultraBattMux);
+          uBatt352MuxMode = true;
+          uBattFullKwhX10  = (uint16_t)((fullRaw + 2u) / 5u);
+          uBattRemKwhX10   = (uint16_t)((remRaw + 2u) / 5u);
+          if (idealRaw <= 7500u) uBattIdealKwhX10 = (uint16_t)((idealRaw + 2u) / 5u);
+          uBatt352Ms = ms;
+          uBatt352Seen = true;
+          portEXIT_CRITICAL(&ultraBattMux);
+        }
+      } else if (mux == 1u) {
+        const uint16_t bufRaw = (uint16_t)d[2] | ((uint16_t)d[3] << 8); // 0.01 kWh
+        const uint16_t expRaw = (uint16_t)d[4] | ((uint16_t)d[5] << 8); // 0.02 kWh
+        if (bufRaw <= 2000u) {
+          portENTER_CRITICAL(&ultraBattMux);
+          uBatt352MuxMode = true;
+          uBattBufKwhX10 = (uint16_t)((bufRaw + 5u) / 10u);
+          if (expRaw <= 7500u) uBattExpKwhX10 = (uint16_t)((expRaw + 2u) / 5u);
+          portEXIT_CRITICAL(&ultraBattMux);
+        }
+      } else if (mux == 2u) {
+        portENTER_CRITICAL(&ultraBattMux);
+        uBatt352MuxMode = true;
+        portEXIT_CRITICAL(&ultraBattMux);
+      }
+      return;
+    }
+
+    // Legacy (<2021) non-muxed 0x352: 11-bit fields at 0, 11, 22, 33 (0.1 kWh) & 55|8 buffer
     uint64_t raw = 0;
     for (uint8_t i = 0; i < 8u; ++i) raw |= ((uint64_t)d[i]) << (i * 8u);
-    // Verified Model3CAN.dbc ID352BMS_energyStatus (11-bit fields!):
-    const uint16_t full  = (uint16_t)(raw & 0x7FFu);         //  0|11 (0.1 kWh)
-    const uint16_t rem   = (uint16_t)((raw >> 11) & 0x7FFu); // 11|11 (0.1 kWh)
-    const uint16_t expE  = (uint16_t)((raw >> 22) & 0x7FFu); // 22|11 (0.1 kWh)
-    const uint16_t ideal = (uint16_t)((raw >> 33) & 0x7FFu); // 33|11 (0.1 kWh)
-    const uint16_t bufE  = (uint16_t)((raw >> 55) & 0xFFu);  // 55|8  (0.1 kWh)
-    if (full > 100u && full < 1500u && rem != 0x7FFu && rem <= full + 100u) {
+    const uint16_t full  = (uint16_t)(raw & 0x7FFu);
+    const uint16_t rem   = (uint16_t)((raw >> 11) & 0x7FFu);
+    const uint16_t expE  = (uint16_t)((raw >> 22) & 0x7FFu);
+    const uint16_t ideal = (uint16_t)((raw >> 33) & 0x7FFu);
+    const uint16_t bufE  = (uint16_t)((raw >> 55) & 0xFFu);
+    if (full >= 200u && full <= 1400u && rem != 0x7FFu && rem <= full + 100u) {
       portENTER_CRITICAL(&ultraBattMux);
       uBattFullKwhX10 = full;
       uBattRemKwhX10 = rem;
@@ -193,6 +251,7 @@ static void ultraBatteryObserve(uint8_t bus, uint32_t id, uint8_t dlc,
 static String ultraBatteryStatsJson() {
   portENTER_CRITICAL(&ultraBattMux);
   const bool s132 = uBatt132Seen, s292 = uBatt292Seen, s352 = uBatt352Seen;
+  const bool sMux = uBatt352MuxMode;
   const bool sTmp = uBattTempSeen, sCell = uBattCellSeen;
   const int32_t vMv = uBattVoltMv, iMa = uBattCurrMa;
   const uint16_t full = uBattFullKwhX10, rem = uBattRemKwhX10, ideal = uBattIdealKwhX10;
@@ -219,6 +278,7 @@ static String ultraBatteryStatsJson() {
   jw.boolean("hvSeen", s132);
   jw.boolean("socUiSeen", s292);
   jw.boolean("energySeen", s352);
+  jw.boolean("energyMux", sMux);
   jw.boolean("tempSeen", sTmp);
   jw.boolean("cellSeen", sCell);
   snprintf(buf, sizeof(buf), "%.1f", voltV); jw.string("packV", buf);
