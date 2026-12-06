@@ -4614,14 +4614,16 @@ static void httpSummonRangeUpdate(){bool enabled;if(!httpBoolArg("enabled",enabl
 static void httpUltraDriveStats(){ultraWifiTouch();server.send(200,"application/json",ultraDriveStatsJson());}
 static void httpUltraDriveUpdate(){
   ultraWifiTouch();
-  if(server.hasArg("kdEnabled")||server.hasArg("kdThreshold")||server.hasArg("kdHoldSec")||server.hasArg("kdUseBoost")){
+  if(server.hasArg("kdEnabled")||server.hasArg("kdThreshold")||server.hasArg("kdHoldSec")||server.hasArg("kdUseBoost")||server.hasArg("kdRateDelta")||server.hasArg("kdMinKph")){
     bool on=uKdEnabled, bst=uKdUseBoost;
-    uint8_t thr=uKdThreshold, hold=uKdHoldSec;
+    uint8_t thr=uKdThreshold, hold=uKdHoldSec, rate=uKdRateDelta, minV=uKdMinKph;
     if(server.hasArg("kdEnabled")) httpBoolArg("kdEnabled",on);
     if(server.hasArg("kdUseBoost")) httpBoolArg("kdUseBoost",bst);
-    if(server.hasArg("kdThreshold")) thr=(uint8_t)constrain(server.arg("kdThreshold").toInt(),50,98);
+    if(server.hasArg("kdThreshold")) thr=(uint8_t)constrain(server.arg("kdThreshold").toInt(),50,95);
     if(server.hasArg("kdHoldSec")) hold=(uint8_t)constrain(server.arg("kdHoldSec").toInt(),1,15);
-    if(!ultraDriveSaveKickdown(on,thr,hold,bst)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+    if(server.hasArg("kdRateDelta")){ int rv=server.arg("kdRateDelta").toInt(); rate=rv<=0?0:(uint8_t)constrain(rv,15,45); }
+    if(server.hasArg("kdMinKph")) minV=(uint8_t)constrain(server.arg("kdMinKph").toInt(),0,40);
+    if(!ultraDriveSaveKickdown(on,thr,hold,bst,rate,minV)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
   }
   int off=-1, esp=-1, bst=-1;
   bool b=false;
@@ -4661,12 +4663,13 @@ static void httpUltraStrobeUpdate(){
     bool r=false;
     if(httpBoolArg("run",r)) ultraStrobeSetRunning(r);
   }
-  if(server.hasArg("auth")||server.hasArg("sec")){
+  if(server.hasArg("auth")||server.hasArg("mode")||server.hasArg("sec")){
     bool auth=uStrobeAuth;
-    uint8_t sec=uStrobeSec;
+    uint8_t mode=uStrobeMode, sec=uStrobeSec;
     if(server.hasArg("auth")) httpBoolArg("auth",auth);
+    if(server.hasArg("mode")) mode=(uint8_t)constrain(server.arg("mode").toInt(),0,2);
     if(server.hasArg("sec")) sec=(uint8_t)constrain(server.arg("sec").toInt(),0,15);
-    if(!ultraStrobeSave(auth,sec)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+    if(!ultraStrobeSave(auth,mode,sec)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
   }
   server.send(200,"application/json",ultraStrobeStatsJson());
 }
