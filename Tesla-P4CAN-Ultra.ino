@@ -79,7 +79,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.36.0-Ultra"
+#define FW_VERSION "v3.37.0-Ultra"
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
@@ -230,6 +230,10 @@ void setup() {
   serviceSettingsLoad();
   eapNrLoad();  // EAP anti-restart: restore cached patched 0x331 before CAN starts
   sruLoad();    // Infinite-range summon: load NVS toggle (default OFF)
+  ultraDriveLoad();
+  ultraBatteryLoad();
+  ultraWifiSleepLoad();
+  ultraStrobeLoad();
   lightingSettingsLoad();
   continuousApControlLoad();
   nagCfgLoad();

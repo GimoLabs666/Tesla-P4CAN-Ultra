@@ -4611,6 +4611,67 @@ static void httpServiceSettingsRestore(){bool enabled;if(!httpBoolArg("enabled",
 static void httpServiceSettingsEapNr(){bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!eapNrSetEnabled(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}httpServiceSettingsStats();}
 static void httpSummonRangeStats(){server.send(200,"application/json",sruStatsJson());}
 static void httpSummonRangeUpdate(){bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(activeProfileIsYl()){server.send(409,"application/json","{\"error\":\"unsupported-profile\"}");return;}if(!sruSetEnabled(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}httpSummonRangeStats();}
+static void httpUltraDriveStats(){ultraWifiTouch();server.send(200,"application/json",ultraDriveStatsJson());}
+static void httpUltraDriveUpdate(){
+  ultraWifiTouch();
+  if(server.hasArg("kdEnabled")||server.hasArg("kdThreshold")||server.hasArg("kdHoldSec")||server.hasArg("kdUseBoost")){
+    bool on=uKdEnabled, bst=uKdUseBoost;
+    uint8_t thr=uKdThreshold, hold=uKdHoldSec;
+    if(server.hasArg("kdEnabled")) httpBoolArg("kdEnabled",on);
+    if(server.hasArg("kdUseBoost")) httpBoolArg("kdUseBoost",bst);
+    if(server.hasArg("kdThreshold")) thr=(uint8_t)constrain(server.arg("kdThreshold").toInt(),50,98);
+    if(server.hasArg("kdHoldSec")) hold=(uint8_t)constrain(server.arg("kdHoldSec").toInt(),1,15);
+    if(!ultraDriveSaveKickdown(on,thr,hold,bst)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+  }
+  int off=-1, esp=-1, bst=-1;
+  bool b=false;
+  if(server.hasArg("offroad")&&httpBoolArg("offroad",b)) off=b?1:0;
+  if(server.hasArg("espOff")&&httpBoolArg("espOff",b)) esp=b?1:0;
+  if(server.hasArg("boost")&&httpBoolArg("boost",b)) bst=b?1:0;
+  if(off>=0||esp>=0||bst>=0) ultraDriveSetModes(off,esp,bst);
+  server.send(200,"application/json",ultraDriveStatsJson());
+}
+static void httpUltraBatteryStats(){ultraWifiTouch();server.send(200,"application/json",ultraBatteryStatsJson());}
+static void httpUltraBatteryConfig(){
+  ultraWifiTouch();
+  const int v=server.arg("packX10").toInt();
+  if(!ultraBatterySaveOrigKwh((uint16_t)v)){server.send(400,"application/json","{\"error\":\"invalid-pack\"}");return;}
+  server.send(200,"application/json",ultraBatteryStatsJson());
+}
+static void httpUltraWifiSleepStats(){ultraWifiTouch();server.send(200,"application/json",ultraWifiSleepStatsJson());}
+static void httpUltraWifiSleepUpdate(){
+  ultraWifiTouch();
+  if(server.arg("action")=="sleepNow"){
+    server.send(200,"application/json","{\"ok\":true,\"asleep\":true}");
+    delay(80);
+    ultraWifiSleepNow();
+    return;
+  }
+  bool on=uWifiSleepEnabled;
+  uint8_t mins=uWifiSleepMin;
+  if(server.hasArg("enabled")) httpBoolArg("enabled",on);
+  if(server.hasArg("minutes")) mins=(uint8_t)constrain(server.arg("minutes").toInt(),1,120);
+  if(!ultraWifiSleepSave(on,mins)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+  server.send(200,"application/json",ultraWifiSleepStatsJson());
+}
+static void httpUltraStrobeStats(){ultraWifiTouch();server.send(200,"application/json",ultraStrobeStatsJson());}
+static void httpUltraStrobeUpdate(){
+  ultraWifiTouch();
+  if(server.hasArg("run")){
+    bool r=false;
+    if(httpBoolArg("run",r)) ultraStrobeSetRunning(r);
+  }
+  if(server.hasArg("auth")||server.hasArg("sec")){
+    bool auth=uStrobeAuth;
+    uint8_t sec=uStrobeSec;
+    if(server.hasArg("auth")) httpBoolArg("auth",auth);
+    if(server.hasArg("sec")) sec=(uint8_t)constrain(server.arg("sec").toInt(),0,15);
+    if(!ultraStrobeSave(auth,sec)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+  }
+  server.send(200,"application/json",ultraStrobeStatsJson());
+}
+static void httpUltraInspSnapshot(){ultraWifiTouch();server.send(200,"application/json",ultraInspSnapshotJson());}
+static void httpUltraInspControl(){ultraWifiTouch();ultraInspControl(server.arg("action"));server.send(200,"application/json",ultraInspSnapshotJson());}
 
 #include "automatic_shift/gear_shift_web.h"
 #include "lighting/lighting_web.h"
@@ -6602,6 +6663,16 @@ static void webTask(void *arg) {
     server.on("/api/service-mode/eap-nr",HTTP_POST,httpServiceSettingsEapNr);
     server.on("/api/summon-range/stats",HTTP_GET,httpSummonRangeStats);
     server.on("/api/summon-range/update",HTTP_POST,httpSummonRangeUpdate);
+    server.on("/api/ultra/drive/stats",HTTP_GET,httpUltraDriveStats);
+    server.on("/api/ultra/drive/update",HTTP_POST,httpUltraDriveUpdate);
+    server.on("/api/ultra/battery/stats",HTTP_GET,httpUltraBatteryStats);
+    server.on("/api/ultra/battery/config",HTTP_POST,httpUltraBatteryConfig);
+    server.on("/api/ultra/wifi-sleep/stats",HTTP_GET,httpUltraWifiSleepStats);
+    server.on("/api/ultra/wifi-sleep/update",HTTP_POST,httpUltraWifiSleepUpdate);
+    server.on("/api/ultra/strobe/stats",HTTP_GET,httpUltraStrobeStats);
+    server.on("/api/ultra/strobe/update",HTTP_POST,httpUltraStrobeUpdate);
+    server.on("/api/ultra/can-inspect/snapshot",HTTP_GET,httpUltraInspSnapshot);
+    server.on("/api/ultra/can-inspect/control",HTTP_POST,httpUltraInspControl);
     server.on("/api/smartshift/stats",HTTP_GET,httpGearShiftStatus);
     server.on("/api/smartshift/update",HTTP_POST,httpGearShiftConfig);
     server.on("/api/fsd/stats", HTTP_GET, httpFsdSettingsStats);
@@ -6717,6 +6788,7 @@ static void webTask(void *arg) {
 
   for (;;) {
     server.handleClient();
+    ultraWifiSleepTick();
     p4R79TimingDriverPoll();
     researchCaptureService();
     preheatSettingsService();

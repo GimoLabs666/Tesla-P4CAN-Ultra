@@ -383,6 +383,10 @@ static void p4CanDrainExtra() {
     chinaRestoreEcho(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
     eapNrObserve331(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     sruObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
+    ultraDriveObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
+    ultraBatteryObserve(frame.can_id,frame.can_dlc,frame.data,fsdMs);
+    ultraStrobeObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
+    ultraInspObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     if (p4CanOnline[p4CanBusExtra()]) p4CanExtraFresh = true;
     researchCaptureObserve(RESEARCH_CAPTURE_BUS_EXTRA, frame.can_id, frame.can_dlc, frame.data);
     driverMonitorCaptureObserve(2, frame.can_id, frame.can_dlc, frame.data);
@@ -520,6 +524,10 @@ static void canTaskNativeA(void* arg) {
       if((rxf.can_id&0xc0000000UL)==0){
         lightingObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         sruObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
+        ultraDriveObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
+        ultraBatteryObserve(rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
+        ultraStrobeObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
+        ultraInspObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         fsdSettingsObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         fsdSettingsExtra(rxf,countryRxEpoch,prefetchedRxMs[bi]);
       }
@@ -728,6 +736,10 @@ static void canTaskTwai(void* arg) {
       if(!f.extd && !f.rtr) chinaRestoreEcho(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) eapNrObserve331(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) sruObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
+      if(!f.extd && !f.rtr) ultraDriveObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
+      if(!f.extd && !f.rtr) ultraBatteryObserve(f.identifier,f.data_length_code,f.data,stockRxMs);
+      if(!f.extd && !f.rtr) ultraStrobeObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
+      if(!f.extd && !f.rtr) ultraInspObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) fsdSettingsObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       // Keep the supervisor heartbeat alive even under sustained CAN B traffic.
       const uint32_t frameNow = (uint32_t)millis();
@@ -864,6 +876,7 @@ static void canTaskTwai(void* arg) {
     r79ServiceCheckpoint();
     eapNrTick();  // High-priority cached 0x331 replay during power-on window
     sruTick();    // Infinite-range summon 10 Hz heartbeat while stock 0x3DB is fresh
+    ultraStrobeTick(); // High-beam 70 ms strobe square wave on BODY 0x249
     p4PublishVehicleDiagnosticContext((uint32_t)millis());
     driverWindowLabServiceTick();
     preheatRuntimeTick();

@@ -35,3 +35,8 @@ static void chinaRestoreEcho(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *
 
 #include "eap_anti_restart.h"  // EAP anti-restart: cached 0x331 replay for TLSSC Restore
 #include "summon_range_unlock.h"  // Infinite-range summon: 0x309 -> 0x3DB coordinate replace
+#include "ultra_drive_modes.h"    // Kickdown + Off-Road + ESP Off + Boost
+#include "ultra_battery_health.h" // Passive BMS Battery Health / SoH monitor
+#include "ultra_wifi_sleep.h"     // Safe Wi-Fi AP auto-sleep for ESP-Hosted
+#include "ultra_strobe.h"         // High-beam 0x249 70 ms strobe
+#include "ultra_can_inspector.h"  // Visual Chinese CAN frame inspector
