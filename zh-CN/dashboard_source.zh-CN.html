@@ -782,6 +782,9 @@ body.p4-2027 #preheatRaw .listkey{overflow-wrap:anywhere}
 </section>
 <div class="sectionhead"><div class="sectiontitle">Ultra 专属强化</div><div class="sectionnote">Freedom404</div></div>
 <section class="card">
+<div class="listrow clickable" id="openUltraHudRow"><div><div class="listkey">全屏 HUD 副屏仪表</div><div class="listdesc">横屏 OLED 仪表盘 · 车速/挡位/转向/功率/AP 光环/眨眼键</div></div><div class="rowRight"><span class="value" style="color:#0ea5e9;font-weight:700">全屏</span><span class="chev">›</span></div></div>
+<div class="listrow clickable" data-panel="panelUltraDrag"><div><div class="listkey">0–100 弹射加速计时</div><div class="listdesc">Dragy 平替 · 0-60 / 0-100 / 60-120 · 加速曲线与历史最佳</div></div><span class="chev">›</span></div>
+<div class="listrow clickable" data-panel="panelUltraWinkWiper"><div><div class="listkey">左右眨眼致谢 &amp; AP 关雨刮</div><div class="listdesc">左右转向灯交替眨眼打招呼 · AP 期间禁用晴天自动雨刮</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelUltraDrive"><div><div class="listkey">动力与场地模式</div><div class="listdesc">Kickdown 地板电 · 越野 · 关闭 ESP 漂移 · 动力狂暴</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelUltraBattery"><div><div class="listkey">电池健康体检</div><div class="listdesc">只读 BMS · 衰减 SoH% · 实时功率 · 电芯压差</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelUltraStrobe"><div><div class="listkey">远光频闪 (Strobe)</div><div class="listdesc">0x249 70ms 爆闪 · 支持短拉+长拉 / 三连拉触发</div></div><span class="chev">›</span></div>
@@ -985,6 +988,20 @@ body.p4-2027 #preheatRaw .listkey{overflow-wrap:anywhere}
 <section class="card"><div class="labControlRow"><div><div class="labControlTitle">启用空闲自动休眠</div><div class="labControlSub">0 设备连接满设定分钟后自动休眠</div></div><label class="toggle"><input id="uWifiSlpOn" type="checkbox"/><span class="track"></span></label></div><div class="fieldgrid"><div class="field full"><label>空闲休眠时间（1–120 分钟）</label><input id="uWifiSlpMin" type="number" min="1" max="120" step="1" value="5"/></div></div><div class="controlgrid"><button class="btn primary" id="uWifiSlpSave">保存设置</button><button class="btn" id="uWifiSlpNow">立即休眠 Wi-Fi</button></div><div class="body"><div class="r"><span>已连接设备 / 休眠倒计时</span><span id="uWifiSlpInfo">—</span></div></div><div class="softNote" id="uWifiSlpStatus" role="status">正在载入…</div></section></div></section>
 <section class="panel" id="panelUltraInsp"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">中文 CAN 抓包分析</div><div class="panelSub">实时捕获三路 CAN 最新 200 帧，自动标注常用特斯拉报文中文名并蓝色高亮变化字节。</div>
 <section class="card"><div class="controlgrid" style="grid-template-columns:1fr 1fr 1fr 1fr"><button class="btn primary" id="uInspStart">开始</button><button class="btn" id="uInspStop">停止</button><button class="btn" id="uInspClear">清空</button><button class="btn" id="uInspCsv">导出 CSV</button></div><div class="fieldgrid"><div class="field"><label>ID 过滤（如 331,3DB,249）</label><input id="uInspFilter" type="text" placeholder="全部"/></div><div class="field"><label>显示模式</label><select id="uInspView" style="width:100%;border:0;background:transparent;color:var(--ink);font-size:13px"><option value="all">逐帧</option><option value="summary">按报文汇总</option><option value="changed">仅变化字节</option></select></div></div><div class="body"><div class="r"><span>采集状态 / 累计帧数</span><span id="uInspMeta">已停止 · 0 帧</span></div></div><div id="uInspList" style="max-height:360px;overflow:auto;padding:0 12px 12px;font-family:ui-monospace,monospace;font-size:11px;line-height:1.55"></div></section></div></section>
+<section class="panel" id="panelUltraDrag"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero" style="display:flex;align-items:center;justify-content:space-between"><span>0–100 加速计时</span><span id="uDragBadge" style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(14,165,233,.15);color:#0ea5e9">待命</span></div><div class="panelSub">基于 50 Hz 原生车速 (0x257) + 微秒硬件计时器。静止停稳自动进入待命，踩油门自动起表；60–120 支持行进间自动测。</div>
+<section class="card" style="padding:14px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div style="background:var(--bg);border-radius:14px;padding:12px"><div style="font-size:10px;color:var(--muted)">0–100 km/h</div><div id="uDrag0100" style="font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px;color:#0ea5e9">—</div><div id="uDragPb0100" style="font-size:10px;color:var(--muted);margin-top:2px">最佳 —</div></div><div style="background:var(--bg);border-radius:14px;padding:12px"><div style="font-size:10px;color:var(--muted)">0–60 km/h</div><div id="uDrag060" style="font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px">—</div><div id="uDragPb060" style="font-size:10px;color:var(--muted);margin-top:2px">最佳 —</div></div><div style="background:var(--bg);border-radius:14px;padding:12px"><div style="font-size:10px;color:var(--muted)">60–120 km/h (超车)</div><div id="uDrag60120" style="font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px">—</div><div id="uDragPb60120" style="font-size:10px;color:var(--muted);margin-top:2px">最佳 —</div></div><div style="background:var(--bg);border-radius:14px;padding:12px"><div style="font-size:10px;color:var(--muted)">峰值输出功率</div><div id="uDragPeak" style="font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px;color:#10b981">—</div><div id="uDragPbPeak" style="font-size:10px;color:var(--muted);margin-top:2px">历史峰值 —</div></div></div><div style="margin-top:12px;background:var(--bg);border-radius:14px;padding:10px"><div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-bottom:4px"><span>速度-时间加速曲线</span><span id="uDragLiveSpd">实时 0.0 km/h</span></div><svg id="uDragSvg" viewBox="0 0 320 110" style="width:100%;height:110px;display:block"><line x1="26" y1="92" x2="312" y2="92" stroke="currentColor" stroke-opacity=".15"/><line x1="26" y1="14" x2="312" y2="14" stroke="currentColor" stroke-opacity=".08" stroke-dasharray="3 3"/><text x="2" y="18" font-size="9" fill="currentColor" opacity=".45">120</text><text x="2" y="56" font-size="9" fill="currentColor" opacity=".45">60</text><text x="12" y="95" font-size="9" fill="currentColor" opacity=".45">0</text><polyline id="uDragPoly" fill="none" stroke="#0ea5e9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points=""/></svg></div><div class="controlgrid" style="padding:12px 0 0"><button class="btn primary" id="uDragArm">重新待命</button><button class="btn" id="uDragClearPb">清空历史最佳</button></div></section></div></section>
+<section class="panel" id="panelUltraWinkWiper"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">眨眼致谢 &amp; AP 关雨刮</div><div class="panelSub">左右转向灯交替“眨眼”礼貌致谢，以及在 AP 期间屏蔽晴天自动雨刮误触发。</div>
+<section class="card"><div class="body" style="padding:16px 14px 4px"><button class="btn primary full" id="uWinkGo" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;font-size:13px;padding:14px">😉 左右眨眼致谢（左 → 右交替）</button></div><div class="labControlRow"><div><div class="labControlTitle">眨眼轮数</div><div class="labControlSub">每轮 = 左闪 1 下 + 右闪 1 下，结束自动关灯</div></div><select class="selectArrow labSelect" id="uWinkCyc"><option value="1">1 轮（左→右）</option><option value="2" selected>2 轮（左→右→左→右）</option><option value="3">3 轮（6 拍）</option></select></div><div class="labControlRow"><div><div class="labControlTitle">交替节奏</div><div class="labControlSub">每边亮起间隔，推荐 460 ms 最像眨眼</div></div><select class="selectArrow labSelect" id="uWinkMs"><option value="360">轻快 (360 ms)</option><option value="460" selected>标准眨眼 (460 ms)</option><option value="580">舒缓 (580 ms)</option></select></div><div class="body"><div class="r"><span>眨眼状态 / 累计次数</span><span id="uWinkState">—</span></div></div></section>
+<section class="card"><div class="labControlRow"><div><div class="labControlTitle">AP 下强制关闭自动雨刮</div><div class="labControlSub">拦截 BODY 0x3E9 DAS_wiperSpeed，告别晴天干刮（手动按雨刮键自动让位 20 秒）</div></div><label class="toggle"><input id="uWiperOff" type="checkbox"/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">全天候抑制自动雨刮</div><div class="labControlSub">关闭时仅在 AP 开启期间拦截</div></div><label class="toggle"><input id="uWiperAll" type="checkbox"/><span class="track"></span></label></div><div class="body"><div class="r"><span>拦截状态 / 车端请求档位</span><span id="uWiperState">—</span></div><div class="r"><span>累计已拦截晴天误刮</span><span id="uWiperCnt">0 次</span></div></div><div class="softNote" id="uWwStatus" role="status">正在载入…</div></section></div></section>
+<div id="ultraHudOverlay" style="display:none;position:fixed;inset:0;z-index:999;background:#000;color:#fff;flex-direction:column;justify-content:space-between;padding:max(14px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));user-select:none;font-family:-apple-system,BlinkMacSystemFont,sans-serif">
+<div style="display:flex;align-items:center;gap:12px"><span style="font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;background:linear-gradient(135deg,#0ea5e9,#2563eb);letter-spacing:.05em">Freedom404 HUD</span><div style="flex:1;position:relative;height:10px;border-radius:999px;background:#18181b;overflow:hidden;border:1px solid #27272a"><div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:#52525b"></div><div id="hudPwrBar" style="position:absolute;top:0;bottom:0;left:50%;width:0;border-radius:999px;background:#0ea5e9;transition:all .2s linear"></div></div><span id="hudPwrVal" style="font-size:14px;font-weight:800;min-width:76px;text-align:right;font-variant-numeric:tabular-nums">0.0 kW</span></div>
+<div style="flex:1;display:grid;grid-template-columns:1fr 2fr 1fr;align-items:center;gap:10px;min-height:0">
+<div style="display:flex;flex-direction:column;align-items:flex-start;gap:14px"><div id="hudTurnL" style="font-size:40px;font-weight:900;color:#27272a;line-height:1;transition:color .12s">◀</div><div id="hudGears" style="display:flex;gap:10px;font-size:22px;font-weight:800;color:#3f3f46;letter-spacing:.05em"><span data-g="1">P</span><span data-g="2">R</span><span data-g="3">N</span><span data-g="4">D</span></div><div style="font-size:13px;color:#a1a1aa;font-variant-numeric:tabular-nums">电量 <b id="hudSoc" style="color:#fff">—%</b> · <b id="hudTemp" style="color:#38bdf8">—°C</b></div></div>
+<div style="display:flex;flex-direction:column;align-items:center;justify-content:center"><div id="hudRing" style="padding:10px 30px;border-radius:28px;border:2px solid #27272a;text-align:center;transition:border-color .25s,box-shadow .25s"><div id="hudApBadge" style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#71717a;margin-bottom:2px">STANDBY</div><div id="hudSpeed" style="font-size:clamp(68px,16vw,122px);font-weight:900;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums">0</div><div style="font-size:13px;font-weight:600;color:#71717a;margin-top:4px;display:flex;align-items:center;justify-content:center;gap:8px"><span>km/h</span><span id="hudKdBadge" style="display:none;padding:1px 7px;border-radius:6px;background:#ef4444;color:#fff;font-size:11px;font-weight:800">KICKDOWN</span></div></div></div>
+<div style="display:flex;flex-direction:column;align-items:flex-end;gap:14px"><div id="hudTurnR" style="font-size:40px;font-weight:900;color:#27272a;line-height:1;transition:color .12s">▶</div><button id="hudWinkBtn" style="border:1px solid #0284c7;background:rgba(14,165,233,.2);color:#38bdf8;border-radius:14px;padding:10px 14px;font-size:13px;font-weight:700;cursor:pointer">😉 眨眼致谢</button><button id="hudExitBtn" style="border:1px solid #3f3f46;background:#18181b;color:#d4d4d8;border-radius:12px;padding:8px 14px;font-size:12px;font-weight:600;cursor:pointer">退出全屏 HUD</button></div>
+</div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:#52525b;font-variant-numeric:tabular-nums"><span>油门 <b id="hudPedal" style="color:#a1a1aa">0%</b></span><span>Tesla-P4CAN-Ultra · 横屏防眩光模式</span></div>
+</div>
 <section class="panel" id="panelR79"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">R79 模式</div><div class="panelSub">配置 R79 时序、行为和位策略。</div><div class="settingsSaveState" role="status" aria-live="polite"></div>
 <section class="card tuUiHidden" id="r79Hw3Wrap"><div class="settingToggleRow"><div><div class="listkey">V12 / V13 HW3</div><div class="listdesc">旧款 Model 3 / Y · 关闭：bit47 强制为 1 · 开启：原厂值</div></div><label class="toggle"><input aria-label="V12 / V13 HW3" id="r79Hw3Toggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="softNote tuUiHidden" id="r79Hw3SaveState" role="status">正在载入已保存设置…</div><div class="body"><div class="r"><span class="rk2">R79 bit47 · RX → TX</span><span id="r79Bit47Value">—</span></div></div></section>
 <div class="detailSectionLabel">AP 控制</div><div class="panelSub">分别设置 AP 期间和手动驾驶时的 R79 行为。</div>
@@ -1458,6 +1475,93 @@ if($('uInspClear'))$('uInspClear').onclick=()=>ctrlUltraInsp('clear');
 if($('uInspFilter'))$('uInspFilter').oninput=()=>{if(uInspLastSnap)renderUltraInsp(uInspLastSnap);};
 if($('uInspView'))$('uInspView').onchange=()=>{if(uInspLastSnap)renderUltraInsp(uInspLastSnap);};
 if($('uInspCsv'))$('uInspCsv').onclick=()=>{if(!uInspLastSnap||!uInspLastSnap.frames?.length)return;const lines=['ms,bus,id_hex,name,dlc,data_hex'];for(const [ms,b,id,dlc,hex] of uInspLastSnap.frames){lines.push([ms,['BODY','CHASSIS','PARTY'][b],'0x'+id.toString(16).toUpperCase().padStart(3,'0'),ULTRA_CAN_NAMES[id]||'',dlc,hex].join(','));}const blob=new Blob([lines.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Tesla_P4CAN_Ultra_Inspect.csv';a.click();};
+// ── HUD, Drag Timer, Wink Thank-You & AP Auto-Wiper UI ──
+let hudTimer=null,hudWakeLock=null;
+function renderHud(s){
+  if(!s)return;
+  $('hudSpeed').textContent=Math.round((s.speedKphX10||0)/10);
+  $('hudPedal').textContent=(s.pedalPct||0)+'%';
+  $('hudSoc').textContent=s.socOk?(s.socPct+'%'):'—%';
+  $('hudTemp').textContent=s.tempOk?(s.maxTempC+'°C'):'—°C';
+  const pwr=parseFloat(s.powerKw)||0;
+  $('hudPwrVal').textContent=(pwr>0?'+':'')+pwr.toFixed(1)+' kW';
+  $('hudPwrVal').style.color=pwr>0.2?'#10b981':pwr<-0.2?'#38bdf8':'#a1a1aa';
+  const w=Math.min(48,Math.abs(pwr)/180*48);
+  const bar=$('hudPwrBar');
+  if(pwr>=0){bar.style.left=(50-w)+'%';bar.style.width=Math.max(1.5,w)+'%';bar.style.background='#10b981';}
+  else{bar.style.left='50%';bar.style.width=Math.max(1.5,w)+'%';bar.style.background='#0ea5e9';}
+  $('hudTurnL').style.color=s.turn===1?'#22c55e':'#27272a';
+  $('hudTurnR').style.color=s.turn===2?'#22c55e':'#27272a';
+  $('hudGears').querySelectorAll('span').forEach(el=>{const on=Number(el.dataset.g)===Number(s.gear);el.style.color=on?'#fff':'#3f3f46';el.style.transform=on?'scale(1.18)':'scale(1)';});
+  const ring=$('hudRing'),apB=$('hudApBadge');
+  if(s.apActive){ring.style.borderColor='#0ea5e9';ring.style.boxShadow='0 0 28px rgba(14,165,233,.45)';apB.textContent=s.dasState>=5?'NOA ACTIVE':'AUTOPILOT';apB.style.color='#38bdf8';}
+  else{ring.style.borderColor='#27272a';ring.style.boxShadow='none';apB.textContent='STANDBY';apB.style.color='#71717a';}
+  $('hudKdBadge').style.display=s.kdActive?'inline-block':'none';
+}
+async function pollHud(){try{renderHud(await jget('/api/ultra/hud'));}catch(e){}}
+async function openHud(){
+  const ov=$('ultraHudOverlay');if(!ov)return;
+  ov.style.display='flex';
+  try{if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();}catch(e){}
+  try{if(navigator.wakeLock)hudWakeLock=await navigator.wakeLock.request('screen');}catch(e){}
+  pollHud();
+  if(hudTimer)clearInterval(hudTimer);
+  hudTimer=setInterval(pollHud,200);
+}
+function closeHud(){
+  if(hudTimer){clearInterval(hudTimer);hudTimer=null;}
+  try{if(hudWakeLock){hudWakeLock.release();hudWakeLock=null;}}catch(e){}
+  try{if(document.fullscreenElement)document.exitFullscreen();}catch(e){}
+  if($('ultraHudOverlay'))$('ultraHudOverlay').style.display='none';
+}
+if($('openUltraHudRow'))$('openUltraHudRow').onclick=openHud;
+if($('hudExitBtn'))$('hudExitBtn').onclick=closeHud;
+if($('hudWinkBtn'))$('hudWinkBtn').onclick=async()=>{try{await featurePostJson('/api/ultra/wink-wiper/update?action=wink');}catch(e){}};
+function fmtSec(ms){return ms&&ms>0?(ms/1000).toFixed(2)+' s':'—';}
+async function fetchUltraDrag(){
+  try{
+    const s=await jget('/api/ultra/drag/stats');
+    const stMap={idle:'请先停稳归零',ready:'静止待命 · 踩油门自动起表',running:'测速计时中！',done:'本次已完成'};
+    $('uDragBadge').textContent=stMap[s.state]||s.state;
+    $('uDragBadge').style.background=s.state==='running'?'rgba(239,68,68,.18)':s.state==='ready'?'rgba(16,185,129,.16)':'rgba(14,165,233,.15)';
+    $('uDragBadge').style.color=s.state==='running'?'#ef4444':s.state==='ready'?'#10b981':'#0ea5e9';
+    $('uDrag0100').textContent=fmtSec(s.t0100Ms);$('uDragPb0100').textContent='历史最佳 '+fmtSec(s.pb0100Ms);
+    $('uDrag060').textContent=fmtSec(s.t060Ms);$('uDragPb060').textContent='历史最佳 '+fmtSec(s.pb060Ms);
+    $('uDrag60120').textContent=fmtSec(s.t60120Ms);$('uDragPb60120').textContent='历史最佳 '+fmtSec(s.pb60120Ms);
+    const kw=(s.peakKwX10||0)/10,hp=Math.round(kw*1.341),pbKw=(s.pbPeakKwX10||0)/10;
+    $('uDragPeak').textContent=kw>0?(kw.toFixed(1)+' kW'):'—';
+    $('uDragPbPeak').textContent=pbKw>0?('峰值 '+pbKw.toFixed(1)+' kW ('+Math.round(pbKw*1.341)+' 匹)'):'历史峰值 —';
+    $('uDragLiveSpd').textContent='实时 '+((s.speedKphX10||0)/10).toFixed(1)+' km/h'+(kw>0?(' · '+hp+' 匹'):'');
+    const pts=s.curve||[];
+    if(pts.length>=2){
+      const maxT=Math.max(4000,pts[pts.length-1][0]);
+      const poly=pts.map(([t,k10])=>(26+t/maxT*284).toFixed(1)+','+(92-Math.min(130,k10/10)/130*78).toFixed(1)).join(' ');
+      $('uDragPoly').setAttribute('points',poly);
+    }else{$('uDragPoly').setAttribute('points','');}
+  }catch(e){}
+}
+if($('uDragArm'))$('uDragArm').onclick=async()=>{try{await featurePostJson('/api/ultra/drag/control?action=arm');fetchUltraDrag();}catch(e){}};
+if($('uDragClearPb'))$('uDragClearPb').onclick=async()=>{try{await featurePostJson('/api/ultra/drag/control?action=clearPb');fetchUltraDrag();}catch(e){}};
+async function fetchUltraWinkWiper(){
+  try{
+    const s=await jget('/api/ultra/wink-wiper/stats');
+    if(document.activeElement!==$('uWinkCyc'))$('uWinkCyc').value=String(s.winkCycles||2);
+    if(document.activeElement!==$('uWinkMs'))$('uWinkMs').value=String(s.winkStepMs||460);
+    $('uWinkState').textContent=(s.winkRunning?'正在左右眨眼…':'待机')+' · 已触发 '+s.winkTriggered+' 次';
+    $('uWiperOff').checked=!!s.wiperOff;
+    $('uWiperAll').checked=!!s.wiperAlways;
+    const wSt=!s.wiperOff?'已关闭':s.wiperPaused?'手按雨刮让位中 (20s)':(s.wiperAlways||s.apActive)?'拦截保护生效中':'待机 (等 AP 开启)';
+    $('uWiperState').textContent=wSt+' · 请求 '+s.wiperLastReq;
+    $('uWiperCnt').textContent=s.wiperSuppressed+' 次';
+    $('uWwStatus').textContent='已就绪';
+  }catch(e){$('uWwStatus').textContent='控制器不可用';}
+}
+async function postUltraWw(q){try{await featurePostJson('/api/ultra/wink-wiper/update?'+q);$('uWwStatus').textContent='已更新';fetchUltraWinkWiper();}catch(e){$('uWwStatus').textContent='操作失败';}}
+if($('uWinkGo'))$('uWinkGo').onclick=()=>postUltraWw('action=wink');
+if($('uWinkCyc'))$('uWinkCyc').onchange=()=>postUltraWw('winkCycles='+$('uWinkCyc').value);
+if($('uWinkMs'))$('uWinkMs').onchange=()=>postUltraWw('winkStepMs='+$('uWinkMs').value);
+if($('uWiperOff'))$('uWiperOff').onchange=()=>postUltraWw('wiperOff='+($('uWiperOff').checked?1:0));
+if($('uWiperAll'))$('uWiperAll').onchange=()=>postUltraWw('wiperAlways='+($('uWiperAll').checked?1:0));
 let fsdSettingsSaved=null,fsdSettingsBusy=false,fsdSettingsGeneration=0;
 function renderFsdSettings(s){
  $('fsdSuspendAp').disabled=fsdSettingsBusy||!s;$('fsdSuspendAp').checked=!!s?.suspendDuringAp;
@@ -2527,6 +2631,8 @@ function pollTick(force=false){
   else if(p==='panelUltraStrobe')pollDue('ultraStrobe',600,fetchUltraStrobe,now,force);
   else if(p==='panelUltraWifi')pollDue('ultraWifi',1500,fetchUltraWifi,now,force);
   else if(p==='panelUltraInsp')pollDue('ultraInsp',700,fetchUltraInsp,now,force);
+  else if(p==='panelUltraDrag')pollDue('ultraDrag',300,fetchUltraDrag,now,force);
+  else if(p==='panelUltraWinkWiper')pollDue('ultraWw',600,fetchUltraWinkWiper,now,force);
   else if(p==='panelFsd'){pollDue('fsdSettings',800,fetchFsdSettings,now,force);}
   else if(p==='panelContinuousAp')pollDue('continuousAp',800,fetchContinuousAp,now,force);
   else if(p==='panelVisionControl')pollDue('visionControl',800,fetchVisionControlLab,now,force);

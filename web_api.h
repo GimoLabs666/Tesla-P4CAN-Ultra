@@ -4675,6 +4675,30 @@ static void httpUltraStrobeUpdate(){
 }
 static void httpUltraInspSnapshot(){ultraWifiTouch();server.send(200,"application/json",ultraInspSnapshotJson());}
 static void httpUltraInspControl(){ultraWifiTouch();ultraInspControl(server.arg("action"));server.send(200,"application/json",ultraInspSnapshotJson());}
+static void httpUltraHudStats(){ultraWifiTouch();server.send(200,"application/json",ultraHudStatsJson());}
+static void httpUltraDragStats(){ultraWifiTouch();server.send(200,"application/json",ultraDragStatsJson());}
+static void httpUltraDragControl(){ultraWifiTouch();ultraDragControl(server.arg("action"));server.send(200,"application/json",ultraDragStatsJson());}
+static void httpUltraWinkWiperStats(){ultraWifiTouch();server.send(200,"application/json",ultraWinkWiperStatsJson());}
+static void httpUltraWinkWiperUpdate(){
+  ultraWifiTouch();
+  const String act=server.arg("action");
+  if(act=="wink"){ ultraWinkStart(); }
+  else if(act=="stopWink"){ ultraWinkStop(); }
+  if(server.hasArg("winkCycles")||server.hasArg("winkStepMs")){
+    uint8_t cyc=uWinkCycles;
+    uint16_t ms=uWinkStepMs;
+    if(server.hasArg("winkCycles")) cyc=(uint8_t)constrain(server.arg("winkCycles").toInt(),1,3);
+    if(server.hasArg("winkStepMs")) ms=(uint16_t)constrain(server.arg("winkStepMs").toInt(),300,700);
+    if(!ultraWinkSaveConfig(cyc,ms)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+  }
+  if(server.hasArg("wiperOff")||server.hasArg("wiperAlways")){
+    bool on=uWiperOffEnabled, all=uWiperAlways;
+    if(server.hasArg("wiperOff")) httpBoolArg("wiperOff",on);
+    if(server.hasArg("wiperAlways")) httpBoolArg("wiperAlways",all);
+    if(!ultraWiperSaveConfig(on,all)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+  }
+  server.send(200,"application/json",ultraWinkWiperStatsJson());
+}
 
 #include "automatic_shift/gear_shift_web.h"
 #include "lighting/lighting_web.h"
@@ -6676,6 +6700,11 @@ static void webTask(void *arg) {
     server.on("/api/ultra/strobe/update",HTTP_POST,httpUltraStrobeUpdate);
     server.on("/api/ultra/can-inspect/snapshot",HTTP_GET,httpUltraInspSnapshot);
     server.on("/api/ultra/can-inspect/control",HTTP_POST,httpUltraInspControl);
+    server.on("/api/ultra/hud",HTTP_GET,httpUltraHudStats);
+    server.on("/api/ultra/drag/stats",HTTP_GET,httpUltraDragStats);
+    server.on("/api/ultra/drag/control",HTTP_POST,httpUltraDragControl);
+    server.on("/api/ultra/wink-wiper/stats",HTTP_GET,httpUltraWinkWiperStats);
+    server.on("/api/ultra/wink-wiper/update",HTTP_POST,httpUltraWinkWiperUpdate);
     server.on("/api/smartshift/stats",HTTP_GET,httpGearShiftStatus);
     server.on("/api/smartshift/update",HTTP_POST,httpGearShiftConfig);
     server.on("/api/fsd/stats", HTTP_GET, httpFsdSettingsStats);

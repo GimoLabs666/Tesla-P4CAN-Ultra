@@ -79,7 +79,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.38.0-Ultra"
+#define FW_VERSION "v3.39.0-Ultra"
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
@@ -95,6 +95,8 @@
 #include "continuous_ap_runtime.h"
 #include "preheat_runtime.h"
 #include "lighting/lighting_runtime.h"
+#include "ultra_hud_drag.h"
+#include "ultra_wink_wiper.h"
 #include "web_api.h"
 #include "can_runtime.h"
 #include "can_usb_logger_task.h"
@@ -234,6 +236,8 @@ void setup() {
   ultraBatteryLoad();
   ultraWifiSleepLoad();
   ultraStrobeLoad();
+  ultraDragLoad();
+  ultraWinkWiperLoad();
   lightingSettingsLoad();
   continuousApControlLoad();
   nagCfgLoad();
