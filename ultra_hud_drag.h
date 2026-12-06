@@ -1,14 +1,17 @@
 #pragma once
 // ─────────────────────────────────────────────────────────────
 // Tesla-P4CAN-Ultra — Cyber HUD Telemetry & 0-100 Drag Timer (Features 1 & 2)
-//   - 50 Hz high-precision speed decoding from 0x257 (0.08 km/h per bit)
+//   - 50 Hz high-precision speed decoding from 0x257 (P4_BODY / P4_PARTY):
+//       DI_vehicleSpeed : 12|12@1+ (0.08, -40) km/h (SNA = 4095)
+//   - Real turn-signal & hazard decoding from 0x3F5 (P4_BODY VCFRONT_lighting):
+//       VCFRONT_indicatorLeftRequest  : 0|2@1+  (1/2 = active)
+//       VCFRONT_indicatorRightRequest : 2|2@1+  (1/2 = active)
+//       VCFRONT_hazardLightRequest    : 4|4@1+  (1..8 = hazard)
+//       VCFRONT_turnSignalLeftStatus  : 50|2@1+ (1 = ON)
+//       VCFRONT_turnSignalRightStatus : 52|2@1+ (1 = ON)
 //   - Hardware microsecond timer (esp_timer_get_time) for Dragy-grade splits:
-//       * 0 - 60 km/h
-//       * 0 - 100 km/h
-//       * 60 - 120 km/h (supports both standing launch and rolling overtake!)
-//       * Peak power (kW & HP) during run
-//       * 64-point Speed-vs-Time curve for live SVG plotting
-//       * NVS-persisted Personal Best (PB) records
+//       * 0 - 60 km/h, 0 - 100 km/h, 60 - 120 km/h (standing & rolling)
+//       * Peak power (kW & HP), 64-point SVG curve, NVS-persisted PB
 //   - Unified /api/ultra/hud fast JSON payload for 5 Hz Fullscreen Cyber HUD
 // ─────────────────────────────────────────────────────────────
 
@@ -35,8 +38,14 @@ struct UltraDragPt {
 
 static portMUX_TYPE ultraDragMux = portMUX_INITIALIZER_UNLOCKED;
 
-static volatile uint16_t uHudSpeedKphX10 = 0; // 0.1 km/h precision
+static volatile uint16_t uHudSpeedKphX10 = 0; // 0.1 km/h precision (signed clamped >= 0)
 static volatile uint32_t uHudSpeedMs = 0;
+static volatile uint32_t uHudSpeedBodyMs = 0; // prefer P4_BODY over P4_PARTY when both live
+
+// Real vehicle turn-signal lamp state from 0x3F5 on P4_BODY:
+// 0 = off, 1 = left, 2 = right, 3 = both / hazard
+static volatile uint8_t  uHudTurnDir = 0;
+static volatile uint32_t uHudTurnMs = 0;
 
 static volatile bool     uDragArmed = true;
 static volatile uint8_t  uDragState = UDRAG_IDLE;
@@ -113,22 +122,67 @@ static void ultraDragControl(const String &action) {
   }
 }
 
-static void ultraHudDragObserve(uint32_t id, uint8_t dlc, const uint8_t *data, uint32_t ms) {
-  if (!data || id != 0x257u || dlc < 4u) return;
-  const uint16_t raw = (uint16_t)((data[1] >> 4) | ((uint16_t)data[2] << 4));
-  // 0.08 km/h per bit -> * 8 / 10 = 0.1 km/h units
-  const uint16_t kphX10 = (uint16_t)((uint32_t)raw * 8u / 10u);
+static uint8_t ultraHudTurnDirLive(uint32_t now, bool &fresh) {
+  portENTER_CRITICAL(&ultraDragMux);
+  const uint8_t d = uHudTurnDir;
+  const uint32_t ts = uHudTurnMs;
+  portEXIT_CRITICAL(&ultraDragMux);
+  fresh = (ts != 0u && (uint32_t)(now - ts) <= 1500u);
+  return fresh ? d : 0u;
+}
+
+static void ultraHudDragObserve(uint8_t bus, uint32_t id, uint8_t dlc,
+                                const uint8_t *data, uint32_t ms) {
+  if (!data) return;
+
+  // 0x3F5 VCFRONT_lighting on P4_BODY -> real vehicle turn signals & hazard
+  if (bus == P4_BODY && id == 0x3F5u && dlc == 8u) {
+    const uint8_t leftReq   = data[0] & 0x03u;
+    const uint8_t rightReq  = (data[0] >> 2) & 0x03u;
+    const uint8_t hazardReq = (data[0] >> 4) & 0x0Fu;
+    const uint8_t leftLamp  = (data[6] >> 2) & 0x03u;
+    const uint8_t rightLamp = (data[6] >> 4) & 0x03u;
+    const bool hazard = (hazardReq >= 1u && hazardReq <= 8u);
+    const bool leftOn  = hazard || leftReq == 1u || leftReq == 2u || leftLamp == 1u;
+    const bool rightOn = hazard || rightReq == 1u || rightReq == 2u || rightLamp == 1u;
+    const uint8_t dir = (leftOn && rightOn) ? 3u : leftOn ? 1u : rightOn ? 2u : 0u;
+    portENTER_CRITICAL(&ultraDragMux);
+    uHudTurnDir = dir;
+    uHudTurnMs = ms ? ms : 1u;
+    portEXIT_CRITICAL(&ultraDragMux);
+    return;
+  }
+
+  // 0x257 ID257DIspeed on P4_BODY / P4_PARTY (exclude P4_CHASSIS)
+  if ((bus != P4_BODY && bus != P4_PARTY) || id != 0x257u || dlc < 4u) return;
+
+  const uint16_t raw = (uint16_t)(((data[1] >> 4) & 0x0Fu) | ((uint16_t)data[2] << 4));
+  if (raw >= 0xFFFu) return; // SNA = 4095
+
+  // Model3CAN.dbc: DI_vehicleSpeed = raw * 0.08 - 40.0 kph (raw=500 -> 0.00 kph)
+  int32_t kphX100 = (int32_t)raw * 8 - 4000;
+  if (kphX100 < 0) kphX100 = 0; // clamp reverse / standstill noise to 0
+  const uint16_t kphX10 = (uint16_t)((kphX100 + 5) / 10);
   if (kphX10 > 3500u) return;
 
   const int64_t nowUs = esp_timer_get_time();
 
   // Read live battery discharge power (kW * 10) for peak tracking
   portENTER_CRITICAL(&ultraBattMux);
-  const double kw = (uBatt132Seen) ? fabs(((double)uBattVoltMv / 1000.0) * ((double)uBattCurrMa / 1000.0) / 1000.0) : 0.0;
+  const double kw = (uBatt132Seen)
+      ? fabs(((double)uBattVoltMv / 1000.0) * ((double)uBattCurrMa / 1000.0) / 1000.0)
+      : 0.0;
   portEXIT_CRITICAL(&ultraBattMux);
   const uint16_t kwX10 = kw > 600.0 ? 6000u : (uint16_t)(kw * 10.0 + 0.5);
 
   portENTER_CRITICAL(&ultraDragMux);
+  // Avoid double-sampling jitter when both P4_BODY and P4_PARTY carry 0x257
+  if (bus == P4_BODY) {
+    uHudSpeedBodyMs = ms ? ms : 1u;
+  } else if (uHudSpeedBodyMs != 0u && (uint32_t)(ms - uHudSpeedBodyMs) <= 500u) {
+    portEXIT_CRITICAL(&ultraDragMux);
+    return;
+  }
   uHudSpeedKphX10 = kphX10;
   uHudSpeedMs = ms;
 
@@ -251,9 +305,13 @@ static String ultraDragStatsJson() {
 
 // Unified ultra-fast 5 Hz payload for Fullscreen Cyber HUD
 static String ultraHudStatsJson() {
+  const uint32_t now = (uint32_t)millis();
   portENTER_CRITICAL(&ultraDragMux);
   const uint16_t kph10 = uHudSpeedKphX10;
   portEXIT_CRITICAL(&ultraDragMux);
+
+  bool turnFresh = false;
+  const uint8_t turnDir = ultraHudTurnDirLive(now, turnFresh);
 
   portENTER_CRITICAL(&ultraDrvMux);
   const uint8_t gear = uKdGear;
@@ -267,22 +325,15 @@ static String ultraHudStatsJson() {
   const bool dasValid = dasAutopilotStateValid;
   portEXIT_CRITICAL(&stateMux);
 
-  portENTER_CRITICAL(&blinkAMux);
-  const uint8_t turn = activeTurn;
-  portEXIT_CRITICAL(&blinkAMux);
-
   portENTER_CRITICAL(&ultraBattMux);
   const double v = uBatt132Seen ? (uBattVoltMv / 1000.0) : 0.0;
   const double a = uBatt132Seen ? (uBattCurrMa / 1000.0) : 0.0;
   const double pwr = (v * a) / 1000.0;
-  const double soc = (uBatt352Seen && uBattFullKwhX10 > 0) ? (100.0 * uBattRemKwhX10 / uBattFullKwhX10) : 0.0;
+  const double soc = ultraBatteryComputeSocPctLocked();
   const double tMax = uBattTempSeen ? (uBattMaxTempX10 / 10.0) : 0.0;
-  const bool battOk = uBatt352Seen;
+  const bool battOk = uBatt292Seen || uBatt352Seen;
   const bool tempOk = uBattTempSeen;
   portEXIT_CRITICAL(&ultraBattMux);
-
-  // turnDir: 0=off, 1=left(STALK_DOWN_1), 2=right(STALK_UP_1)
-  const uint8_t turnDir = (turn == STALK_DOWN_1) ? 1u : (turn == STALK_UP_1) ? 2u : 0u;
 
   char buf[24];
   String json;
@@ -294,7 +345,7 @@ static String ultraHudStatsJson() {
   jw.boolean("kdActive", kdAct);
   jw.boolean("apActive", apAct);
   jw.u32("dasState", dasValid ? dasSt : 0u);
-  jw.u32("turn", turnDir);
+  jw.u32("turn", turnDir); // 0=off, 1=left, 2=right, 3=hazard/both
   snprintf(buf, sizeof(buf), "%.1f", pwr); jw.string("powerKw", buf);
   jw.boolean("socOk", battOk);
   snprintf(buf, sizeof(buf), "%.0f", soc); jw.string("socPct", buf);

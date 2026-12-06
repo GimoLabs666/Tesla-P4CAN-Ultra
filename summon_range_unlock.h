@@ -116,11 +116,18 @@ static inline void sruBuildPatched3db(uint8_t out[8], const uint8_t stock[8], co
 
 static void sruObserve(uint8_t bus, uint32_t id, uint8_t dlc,
                        const uint8_t *data, uint32_t epoch, uint32_t ms) {
-  if (!data || dlc != 8u) return;
+  // UI_locationStatus (0x309), UI_phoneLocationStatus (0x3DB), and target (0x3DC)
+  // live on P4_CHASSIS. Filtering strictly to P4_CHASSIS prevents P4_BODY's
+  // ID309DAS_object (radar/vision objects) from corrupting vehicle GPS coords!
+  if (!data || dlc != 8u || bus != P4_CHASSIS) return;
   if (id != 0x309u && id != 0x3DBu && id != 0x3DCu) return;
   const uint32_t stamp = ms ? ms : 1u;
 
   if (id == 0x309u) {
+    int32_t lat = 0, lon = 0;
+    sruDecodeCoords(data, lat, lon);
+    if ((lat == 0 && lon == 0) || lat < -90000000 || lat > 90000000 ||
+        lon < -180000000 || lon > 180000000) return;
     portENTER_CRITICAL(&sruMux);
     memcpy(sruCarRaw, data, 8);
     sruCarMs = stamp;

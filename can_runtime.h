@@ -384,9 +384,9 @@ static void p4CanDrainExtra() {
     eapNrObserve331(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     sruObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
     ultraDriveObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
-    ultraBatteryObserve(frame.can_id,frame.can_dlc,frame.data,fsdMs);
+    ultraBatteryObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     ultraStrobeObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
-    ultraHudDragObserve(frame.can_id,frame.can_dlc,frame.data,fsdMs);
+    ultraHudDragObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     ultraWinkWiperObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
     ultraInspObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     if (p4CanOnline[p4CanBusExtra()]) p4CanExtraFresh = true;
@@ -527,9 +527,9 @@ static void canTaskNativeA(void* arg) {
         lightingObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         sruObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         ultraDriveObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
-        ultraBatteryObserve(rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
+        ultraBatteryObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         ultraStrobeObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
-        ultraHudDragObserve(rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
+        ultraHudDragObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         ultraWinkWiperObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         ultraInspObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         fsdSettingsObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
@@ -741,9 +741,9 @@ static void canTaskTwai(void* arg) {
       if(!f.extd && !f.rtr) eapNrObserve331(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) sruObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) ultraDriveObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
-      if(!f.extd && !f.rtr) ultraBatteryObserve(f.identifier,f.data_length_code,f.data,stockRxMs);
+      if(!f.extd && !f.rtr) ultraBatteryObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) ultraStrobeObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
-      if(!f.extd && !f.rtr) ultraHudDragObserve(f.identifier,f.data_length_code,f.data,stockRxMs);
+      if(!f.extd && !f.rtr) ultraHudDragObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) ultraWinkWiperObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) ultraInspObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) fsdSettingsObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);

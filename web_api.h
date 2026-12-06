@@ -4688,7 +4688,7 @@ static void httpUltraWinkWiperUpdate(){
     uint8_t cyc=uWinkCycles;
     uint16_t ms=uWinkStepMs;
     if(server.hasArg("winkCycles")) cyc=(uint8_t)constrain(server.arg("winkCycles").toInt(),1,3);
-    if(server.hasArg("winkStepMs")) ms=(uint16_t)constrain(server.arg("winkStepMs").toInt(),300,700);
+    if(server.hasArg("winkStepMs")) ms=(uint16_t)constrain(server.arg("winkStepMs").toInt(),400,1000);
     if(!ultraWinkSaveConfig(cyc,ms)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
   }
   if(server.hasArg("wiperOff")||server.hasArg("wiperAlways")){

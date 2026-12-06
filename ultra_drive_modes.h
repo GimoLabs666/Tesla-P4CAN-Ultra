@@ -6,7 +6,7 @@
 //   1) Dual Trigger (Depth + Rapid Stomp dP/dt):
 //      - Static depth: pedal >= kdThreshold (default 75%, range 50..95%)
 //      - Rapid stomp (optional, default ON): pedal >= 45% AND jumped by
-//        >= kdRateDelta (default 25%) within 200 ms -> triggers 200 ms earlier
+//        >= kdRateDelta (default 25%) within 220 ms -> triggers 200 ms earlier
 //        so overtaking has zero "Chill lag".
 //   2) Anti-Jerk Hysteresis Sustain:
 //      - Once ACTIVE, stays locked as long as pedal >= sustainPct (30%),
@@ -15,16 +15,22 @@
 //      - Only starts exit countdown (kdHoldSec, default 3 s) once pedal drops
 //        below 30%, releasing seamlessly at low torque with zero jerk.
 //   3) Triple Safety Interlocks:
-//      - D gear only (0x118 gear == 4)
-//      - Minimum speed gate (default >= 10 km/h, prevents parking-lot surge)
-//      - Instant release on Brake press (0x145 / 0x39D) or AP engagement.
-//   4) Instant Preemptive Burst:
+//      - D gear only (0x118 DI_gear == 4)
+//      - Minimum speed gate (default >= 10 km/h, 0x257 DBC-verified -40 offset)
+//      - Instant release on Brake press (0x145 / 0x39D verified decoders + 0x118
+//        DI_brakePedalState) or AP engagement.
+//   4) Instant Preemptive Burst on P4_BODY 0x334 (UI_powertrainControl):
+//      - Uses the exact verified Tesla 0x334 format (bits 5..6 pedal map:
+//        0=Chill, 1=Sport/Standard, 2=Performance/Boost; bits 52..55 rolling
+//        counter; byte 7 additive checksum via teslaAdditiveChecksumPure).
 //      - Caches stock 0x334 template; on trigger fires 3 frames at 20 ms
-//        spacing immediately via ultraDriveTick() instead of waiting for next
-//        stock 0x334 cycle, then continues echoing stock 0x334.
+//        spacing immediately via ultraDriveTick(), then echoes stock 0x334.
 // ─────────────────────────────────────────────────────────────
 
 #include <Arduino.h>
+#include "tesla_can_fields_pure.h"
+#include "pedal_map_session_pure.h"
+#include "lighting/lighting_reference_pure.h"
 
 #define ULTRA_DRV_NS          "ultra"
 #define ULTRA_DRV_KEY_KD_ON   "kdOn"
@@ -40,7 +46,7 @@ static portMUX_TYPE ultraDrvMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool     uKdEnabled = false;
 static volatile uint8_t  uKdThreshold = 75;   // 50..95 %
 static volatile uint8_t  uKdHoldSec = 3;      // 1..15 s
-static volatile bool     uKdUseBoost = false; // false=Standard/Sport, true=0xFF
+static volatile bool     uKdUseBoost = false; // false=Standard/Sport(1), true=Performance/Boost(2)
 static volatile uint8_t  uKdRateDelta = 25;   // 0=off, 15..45 % per 200 ms
 static volatile uint8_t  uKdMinKph = 10;      // 0..40 km/h safety floor
 
@@ -56,15 +62,18 @@ static volatile uint32_t uKdBrakeMs = 0;
 static volatile uint32_t uKdTriggers = 0;
 static volatile uint8_t  uKdLastTriggerKind = 0; // 0=none, 1=depth, 2=rate
 
-// 200 ms pedal history ring for dP/dt stomp detection (8 samples)
+// 220 ms pedal history ring for dP/dt stomp detection (8 samples)
 struct UltraPedalSample { uint32_t ms; uint8_t pct; };
 static UltraPedalSample  uPedalHist[8] = {};
 static uint8_t           uPedalHistIdx = 0;
 
-// Cached stock 0x334 template for instant preemptive burst on trigger
+// Cached stock 0x334 template on P4_BODY for instant preemptive burst on trigger
 static uint8_t           u334Tpl[8] = {};
 static volatile uint8_t  u334TplDlc = 0;
 static volatile uint32_t u334TplMs = 0;
+static uint8_t           u334LastTx[8] = {};
+static volatile uint32_t u334LastTxMs = 0;
+static volatile uint8_t  u334Counter = 0;
 static volatile uint8_t  uKdPreemptLeft = 0;
 static volatile uint32_t uKdPreemptLastMs = 0;
 
@@ -148,20 +157,40 @@ static void ultraDriveSetModes(int offroad, int espOff, int boost) {
 }
 
 static void ultraDriveSend334(const uint8_t *tpl, uint8_t dlc, bool forceBoost, uint32_t epoch) {
-  if (!tpl || dlc < 1u || dlc > 8u) return;
+  if (!tpl || dlc != 8u) return;
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
   if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
       epoch != 0u && epoch == canTxBarrierState.epoch &&
-      (P4_CHASSIS != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
+      (P4_BODY != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
     CanFrame out = {};
-    out.bus = P4_CHASSIS;
+    out.bus = P4_BODY; // VehicleBus (CAN1) on both Standard 3/Y and Model Y L
     out.can_id = 0x334u;
-    out.can_dlc = dlc;
-    memcpy(out.data, tpl, dlc);
-    if (forceBoost) out.data[0] = 0xFFu;
-    else out.data[0] = (uint8_t)((out.data[0] & 0xFCu) | 0x01u); // Standard/Sport
+    out.can_dlc = 8u;
+    memcpy(out.data, tpl, 8u);
+    // Exact verified UI_powertrainControl 0x334 layout (vehicle_logic.h:1805):
+    //   bits 5..6   = UI_pedalMap (0=Chill, 1=Sport/Standard, 2=Performance/Boost)
+    //   bits 52..55 = 4-bit rolling counter
+    //   byte 7      = teslaAdditiveChecksumPure(0x334, data)
+    const uint8_t targetRaw = forceBoost ? PEDAL_MAP_RAW_PERFORMANCE : PEDAL_MAP_RAW_SPORT;
+    out.data[0] = (uint8_t)((out.data[0] & 0x9Fu) | ((targetRaw & 0x03u) << 5));
+    portENTER_CRITICAL(&ultraDrvMux);
+    const uint8_t nextCtr = (uint8_t)((u334Counter + 1u) & 0x0Fu);
+    u334Counter = nextCtr;
+    portEXIT_CRITICAL(&ultraDrvMux);
+    out.data[6] = (uint8_t)((out.data[6] & 0x0Fu) | (nextCtr << 4));
+    out.data[7] = 0u;
+    out.data[7] = teslaAdditiveChecksumPure(0x334u, out.data);
     const esp_err_t err = p4CanSendFrame(&out);
-    if (err == ESP_OK) uDrvTxOk++; else uDrvTxFail++;
+    if (err == ESP_OK) {
+      const uint32_t txNow = (uint32_t)millis();
+      portENTER_CRITICAL(&ultraDrvMux);
+      memcpy(u334LastTx, out.data, 8u);
+      u334LastTxMs = txNow ? txNow : 1u;
+      uDrvTxOk++;
+      portEXIT_CRITICAL(&ultraDrvMux);
+    } else {
+      uDrvTxFail++;
+    }
   }
   xSemaphoreGive(canTxBarrierMutex);
 }
@@ -170,13 +199,15 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
                               const uint8_t *data, uint32_t epoch, uint32_t ms) {
   if (!data || dlc < 3u) return;
 
-  // Brake pedal detection (0x39D byte0 bit2 or 0x145 brake signal) -> instant exit
-  if (bus == P4_CHASSIS && ((id == 0x39Du && dlc >= 5u) || (id == 0x145u && dlc == 8u))) {
-    const bool brk = (id == 0x39Du) ? ((data[0] & 0x04u) != 0) : (data[2] > 15u);
+  // Verified brake pedal detection on P4_CHASSIS (0x145 ESP_status, 0x39D IBST_status)
+  if (bus == P4_CHASSIS && ((id == 0x39Du && dlc == 5u) || (id == 0x145u && dlc == 8u))) {
+    const LightingBrakeSignalPure sig = (id == 0x145u)
+        ? lightingDecodeBrake145Pure(data, dlc)
+        : lightingDecodeBrake39DPure(data, dlc);
     portENTER_CRITICAL(&ultraDrvMux);
-    uKdBrakePressed = brk;
+    uKdBrakePressed = sig.brake;
     uKdBrakeMs = ms;
-    if (brk && uKdActive) {
+    if (sig.brake && uKdActive) {
       uKdActive = false;
       uKdHolding = false;
       uKdPreemptLeft = 0;
@@ -185,10 +216,13 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  // 0x257 UI/DI vehicle speed (12-bit 0.08 km/h at bits 12..23)
-  if (id == 0x257u && dlc >= 4u) {
-    const uint16_t raw = (uint16_t)((data[1] >> 4) | ((uint16_t)data[2] << 4));
-    const uint16_t kph = (uint16_t)((raw * 8u) / 100u);
+  // 0x257 ID257DIspeed on P4_BODY / P4_PARTY: DI_vehicleSpeed 12|12@1+ (0.08, -40)
+  if ((bus == P4_BODY || bus == P4_PARTY) && id == 0x257u && dlc >= 4u) {
+    const uint16_t raw = (uint16_t)(((data[1] >> 4) & 0x0Fu) | ((uint16_t)data[2] << 4));
+    if (raw >= 0xFFFu) return; // SNA
+    int32_t kphX100 = (int32_t)raw * 8 - 4000;
+    if (kphX100 < 0) kphX100 = 0;
+    const uint16_t kph = (uint16_t)((kphX100 + 50) / 100);
     if (kph <= 350u) {
       portENTER_CRITICAL(&ultraDrvMux);
       uKdSpeedKph = kph;
@@ -197,10 +231,15 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  // 0x118 DI_systemStatus: gear = (byte2 >> 5) & 7, pedal = byte4 * 0.4%
-  if (id == 0x118u && dlc >= 5u) {
+  // 0x118 ID118DriveSystemStatus on P4_BODY / P4_CHASSIS:
+  //   DI_brakePedalState : 19|2@1+ (1=ON)
+  //   DI_gear            : 21|3@1+ (1=P, 2=R, 3=N, 4=D; 0=INVALID, 7=SNA)
+  //   DI_accelPedalPos   : 32|8@1+ (0.4%, 255=SNA)
+  if ((bus == P4_BODY || bus == P4_CHASSIS) && id == 0x118u && dlc == 8u) {
     const uint8_t gear = (uint8_t)((data[2] >> 5) & 0x07u);
-    const uint16_t pctRaw = (uint16_t)data[4] * 4u / 10u;
+    if (gear == 0u || gear == 7u || data[4] == 255u) return;
+    const bool brk118 = (((data[2] >> 3) & 0x03u) == 1u);
+    const uint16_t pctRaw = (uint16_t)((uint16_t)data[4] * 4u + 5u) / 10u;
     const uint8_t pct = pctRaw > 100u ? 100u : (uint8_t)pctRaw;
 
     portENTER_CRITICAL(&stateMux);
@@ -226,7 +265,7 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
       }
     }
     const uint8_t delta200 = pct >= minRecent ? (uint8_t)(pct - minRecent) : 0u;
-    const bool brakeActive = uKdBrakePressed && (uint32_t)(ms - uKdBrakeMs) <= 500u;
+    const bool brakeActive = brk118 || (uKdBrakePressed && (uint32_t)(ms - uKdBrakeMs) <= 500u);
 
     if (!uKdEnabled || gear != 4u || apOn || brakeActive) {
       uKdActive = false;
@@ -299,18 +338,25 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  // 0x334 UI_pedalMap: cache template + echo when Kickdown or Boost is active
-  if (bus == P4_CHASSIS && id == 0x334u && dlc >= 1u && dlc <= 8u) {
+  // 0x334 UI_powertrainControl on P4_BODY: validate checksum, ignore own echo,
+  // cache stock template, and echo patched frame while Kickdown or Boost is active.
+  if (bus == P4_BODY && id == 0x334u && dlc == 8u) {
+    if (data[7] != teslaAdditiveChecksumPure(0x334u, data)) return;
     portENTER_CRITICAL(&ultraDrvMux);
-    memcpy(u334Tpl, data, dlc);
-    u334TplDlc = dlc;
-    u334TplMs = ms;
+    const bool isEcho = (u334LastTxMs != 0u && (uint32_t)(ms - u334LastTxMs) <= 120u &&
+                         memcmp(data, u334LastTx, 6u) == 0);
+    if (!isEcho) {
+      memcpy(u334Tpl, data, 8u);
+      u334TplDlc = 8u;
+      u334TplMs = ms;
+      u334Counter = (uint8_t)((data[6] >> 4) & 0x0Fu);
+    }
     const bool boost = uBoostOn;
     const bool kd = uKdEnabled && uKdActive;
     const bool kdBoost = uKdUseBoost;
     portEXIT_CRITICAL(&ultraDrvMux);
-    if (!boost && !kd) return;
-    ultraDriveSend334(data, dlc, boost || kdBoost, epoch);
+    if (isEcho || (!boost && !kd)) return;
+    ultraDriveSend334(data, 8u, boost || kdBoost, epoch);
   }
 }
 
@@ -321,11 +367,11 @@ static void ultraDriveTick() {
   uint8_t dlc = 0;
   bool fire = false, forceBoost = false;
   portENTER_CRITICAL(&ultraDrvMux);
-  if (uKdPreemptLeft > 0u && uKdActive && u334TplDlc >= 1u &&
+  if (uKdPreemptLeft > 0u && uKdActive && u334TplDlc == 8u &&
       (uint32_t)(now - u334TplMs) <= 3000u &&
       (uKdPreemptLastMs == 0u || (uint32_t)(now - uKdPreemptLastMs) >= 20u)) {
-    memcpy(tpl, u334Tpl, u334TplDlc);
-    dlc = u334TplDlc;
+    memcpy(tpl, u334Tpl, 8u);
+    dlc = 8u;
     forceBoost = uBoostOn || uKdUseBoost;
     uKdPreemptLeft--;
     uKdPreemptLastMs = now ? now : 1u;
