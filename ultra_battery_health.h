@@ -34,6 +34,9 @@ static volatile uint16_t uBattOrigKwhX10 = 600; // 60.0 kWh default (2022 M3 LFP
 
 static volatile bool     uBatt132Seen = false;
 static volatile uint32_t uBatt132Ms = 0;
+static volatile uint32_t uBatt132BodyMs = 0;
+static volatile uint8_t  uBatt132Bus = 0;
+static volatile uint8_t  uBatt132Dlc = 0;
 static volatile int32_t  uBattVoltMv = 0;      // mV (0x132 u16 * 10)
 static volatile int32_t  uBattCurrMa = 0;      // mA (signed: - = discharge, + = charge/regen)
 
@@ -106,20 +109,29 @@ static inline double ultraBatteryComputeSocPctLocked() {
 
 static void ultraBatteryObserve(uint8_t bus, uint32_t id, uint8_t dlc,
                                 const uint8_t *d, uint32_t ms) {
-  // All BMS telemetry frames (0x132, 0x292, 0x392, 0x352, 0x332) live strictly
-  // on P4_BODY (physical CAN1 = VehicleBus on both Standard 3/Y and Model Y L).
-  if (!d || bus != P4_BODY) return;
+  // Accept P4_BODY (VehicleBus) and P4_PARTY (Powertrain/BMS); exclude P4_CHASSIS.
+  // Prefer P4_BODY whenever fresh on P4_BODY, automatically falling back to P4_PARTY
+  // if a frame (such as 0x132 on some Model 3/Y harnesses) arrives on P4_PARTY.
+  if (!d || (bus != P4_BODY && bus != P4_PARTY)) return;
 
-  if (id == 0x132u && dlc == 8u) {
+  if (id == 0x132u && dlc >= 4u) {
     const uint16_t rawV = (uint16_t)d[0] | ((uint16_t)d[1] << 8);
     const int16_t rawI = (int16_t)((uint16_t)d[2] | ((uint16_t)d[3] << 8));
     if (rawV >= 15000u && rawV <= 55000u) {
       portENTER_CRITICAL(&ultraBattMux);
+      if (bus == P4_BODY) {
+        uBatt132BodyMs = ms ? ms : 1u;
+      } else if (uBatt132BodyMs != 0u && (uint32_t)(ms - uBatt132BodyMs) <= 1000u) {
+        portEXIT_CRITICAL(&ultraBattMux);
+        return;
+      }
       uBattVoltMv = (int32_t)rawV * 10;
       // Verified against real Tesla packs (Battery-Emulator TESLA-BATTERY.cpp):
       //   rawI < 0 -> discharging (-A, -kW)
       //   rawI > 0 -> regen / charging (+A, +kW)
       uBattCurrMa = (int32_t)rawI * 100;
+      uBatt132Bus = bus;
+      uBatt132Dlc = dlc;
       uBatt132Ms = ms;
       uBatt132Seen = true;
       portEXIT_CRITICAL(&ultraBattMux);
@@ -127,9 +139,9 @@ static void ultraBatteryObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  if (id == 0x292u && dlc == 8u) {
+  if (id == 0x292u && dlc >= 7u) {
     uint64_t raw = 0;
-    for (uint8_t i = 0; i < 8u; ++i) raw |= ((uint64_t)d[i]) << (i * 8u);
+    for (uint8_t i = 0; i < dlc && i < 8u; ++i) raw |= ((uint64_t)d[i]) << (i * 8u);
     const uint16_t socUi = (uint16_t)((raw >> 10) & 0x3FFu); // 10|10 (0.1%)
     const uint16_t bol   = (uint16_t)((raw >> 40) & 0x3FFu); // 40|10 (0.1 kWh)
     if (socUi <= 1000u) {
@@ -217,7 +229,7 @@ static void ultraBatteryObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  if (id == 0x332u && dlc >= 6u) {
+  if (id == 0x332u && bus == P4_BODY && dlc >= 6u) {
     const uint8_t mux = d[0] & 0x03u;
     if (mux == 0u) {
       // Model 3/Y 0x332 m0: byte2 max temp, byte3 min temp (0.5 C/bit - 40 C)
@@ -276,6 +288,8 @@ static String ultraBatteryStatsJson() {
   JsonWriterArduino jw(json);
   jw.boolean("ok", true);
   jw.boolean("hvSeen", s132);
+  jw.u32("hvBus", uBatt132Bus);
+  jw.u32("hvDlc", uBatt132Dlc);
   jw.boolean("socUiSeen", s292);
   jw.boolean("energySeen", s352);
   jw.boolean("energyMux", sMux);
