@@ -595,6 +595,7 @@ static void canTaskNativeA(void* arg) {
                                      (uint32_t)millis());
     continuousApService(ContApRoute::BodyA);
     tsl9InputServiceCanA();
+    ultraStrobeTick(); // BODY 0x249 high-rate strobe directly in CAN-A (BODY) task!
     if (activeProfileIsYl()) {
       P4_CAN_DIAG_SERVICE(p4CanBusExtra());
       p4CanDrainExtra();
@@ -883,7 +884,7 @@ static void canTaskTwai(void* arg) {
     eapNrTick();  // High-priority cached 0x331 replay during power-on window
     sruTick();    // Infinite-range summon 10 Hz heartbeat while stock 0x3DB is fresh
     ultraDriveTick();  // Pro Kickdown immediate 20 ms preemptive 0x334 burst
-    ultraStrobeTick(); // High-beam 70 ms strobe square wave on BODY 0x249
+    if (activeProfileIsYl()) ultraStrobeTick(); // YL maps BODY to CAN-B
     ultraWinkTick();   // Alternating Left-Right Wink Thank-You blinker sequence
     p4PublishVehicleDiagnosticContext((uint32_t)millis());
     driverWindowLabServiceTick();

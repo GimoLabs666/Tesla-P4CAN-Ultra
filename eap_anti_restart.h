@@ -182,7 +182,10 @@ static void eapNrObserve331(uint8_t bus, uint32_t id, uint8_t dlc,
   if (persist) eapNrPersistFrame();
 }
 
-// High-priority replay tick: called at the top of CAN-B service loop.
+// High-priority continuous replay tick: called at the top of CAN-B service loop.
+//   - First 5 s after power-on: 20 Hz (50 ms) boot prime burst.
+//   - After 5 s: continuous 10 Hz (100 ms) reinforcement while awake so MCU's
+//     0x331 RX buffer stays overwhelmingly 0x1B even while sitting in P-gear.
 static void eapNrTick() {
   portENTER_CRITICAL(&serviceSettingsMux);
   const bool active = chinaRestoreEnabled && eapNrEnabled;
@@ -190,10 +193,6 @@ static void eapNrTick() {
   if (!active) return;
 
   const uint32_t now = (uint32_t)millis();
-  if (eapNrArmedMs != 0 && (uint32_t)(now - eapNrArmedMs) > EAP_NR_WINDOW_MS) return;
-  if (eapNrBurst >= EAP_NR_MAX_FRAME) return;
-  if (eapNrStockMs && (uint32_t)(now - eapNrStockMs) < EAP_NR_STOCK_FRESH_MS) return;
-
   const uint32_t elapsed = eapNrArmedMs ? (uint32_t)(now - eapNrArmedMs) : 0u;
   const uint32_t periodMs = elapsed < EAP_NR_FAST_WINDOW_MS
       ? EAP_NR_FAST_PERIOD_MS : EAP_NR_PERIOD_MS;
@@ -210,16 +209,13 @@ static void eapNrTick() {
         epoch == 0u || epoch != canTxBarrierState.epoch) break;
     if (p4CanBusB() == P4_CHASSIS && !twaiNonSummonAdmissionOpen()) break;
     if (eapNrArmedMs == 0) eapNrArmedMs = now ? now : 1u;
-    if ((uint32_t)(now - eapNrArmedMs) > EAP_NR_WINDOW_MS) break;
-    if (eapNrBurst >= EAP_NR_MAX_FRAME) break;
     if (!eapNrFrameValid) { eapNrReplaySkip++; break; }
-    if (eapNrStockMs && (uint32_t)(now - eapNrStockMs) < EAP_NR_STOCK_FRESH_MS) break;
 
     const esp_err_t err = eapNrTransmitChassisDirect(pdMS_TO_TICKS(2));
     eapNrLastErr = (int16_t)err;
     if (err == ESP_ERR_TIMEOUT) { eapNrReplayBusy++; break; }
     eapNrLastReplayMs = now ? now : 1u;
-    eapNrBurst++;
+    if (eapNrBurst < 65535u) eapNrBurst++;
     if (err == ESP_OK) eapNrReplayOk++; else eapNrReplayFail++;
   } while (0);
   xSemaphoreGive(canTxBarrierMutex);
@@ -233,16 +229,13 @@ static void eapNrStatsAppend(String &json) {
   const uint32_t now = (uint32_t)millis();
   const bool stockFresh = eapNrStockMs != 0 &&
       (uint32_t)(now - eapNrStockMs) < EAP_NR_STOCK_FRESH_MS;
-  const bool windowActive = eapNrArmedMs == 0 ||
-      ((uint32_t)(now - eapNrArmedMs) <= EAP_NR_WINDOW_MS && eapNrBurst < EAP_NR_MAX_FRAME);
+  const bool windowActive = true;
 
   const char *state = "off";
   if (!on) state = "off";
   else if (!prereq) state = "prereq";
   else if (!eapNrFrameValid) state = "wait_first";
-  else if (stockFresh) state = "vehicle_tx";
-  else if (windowActive) state = "replaying";
-  else state = "done";
+  else state = "replaying";
 
   json += ",\"eap\":{\"enabled\":";
   json += on ? "true" : "false";

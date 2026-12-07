@@ -4660,13 +4660,15 @@ static void httpUltraStrobeUpdate(){
     bool r=false;
     if(httpBoolArg("run",r)) ultraStrobeSetRunning(r);
   }
-  if(server.hasArg("auth")||server.hasArg("mode")||server.hasArg("sec")){
+  if(server.hasArg("auth")||server.hasArg("mode")||server.hasArg("sec")||server.hasArg("halfMs")){
     bool auth=uStrobeAuth;
     uint8_t mode=uStrobeMode, sec=uStrobeSec;
+    uint16_t half=uStrobeHalfMs;
     if(server.hasArg("auth")) httpBoolArg("auth",auth);
     if(server.hasArg("mode")) mode=(uint8_t)constrain(server.arg("mode").toInt(),0,2);
     if(server.hasArg("sec")) sec=(uint8_t)constrain(server.arg("sec").toInt(),0,15);
-    if(!ultraStrobeSave(auth,mode,sec)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
+    if(server.hasArg("halfMs")) half=(uint16_t)constrain(server.arg("halfMs").toInt(),40,250);
+    if(!ultraStrobeSave(auth,mode,sec,half)){server.send(503,"application/json","{\"error\":\"save-failed\"}");return;}
   }
   server.send(200,"application/json",ultraStrobeStatsJson());
 }

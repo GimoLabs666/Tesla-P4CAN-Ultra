@@ -85,10 +85,16 @@ static volatile uint8_t  uKdPreemptLeft = 0;
 static volatile uint32_t uKdPreemptLastMs = 0;
 
 // Session-only track/offroad/boost (never persisted for safety)
+// Traction control is sent via verified P4_BODY 0x293 UI_chassisControl (bits 2..4):
+//   0=Normal, 1=Slip Start, 5=Dyno/ESP-Off, 6=Off-Road Assist (AWD)
+// Live Drive-Inverter confirmation is read back from P4_BODY 0x2B6 (bits 4..6).
 static volatile bool     uOffroadOn = false;
 static volatile bool     uEspOffOn = false;
 static volatile bool     uBoostOn = false;
-static volatile uint8_t  u2b6Burst = 0;
+static volatile uint8_t  uDiTcMode = 255;       // 0..6 from 0x2B6, 255=not seen
+static uint8_t           u293LastTx[8] = {};
+static volatile uint32_t u293LastTxMs = 0;
+static volatile uint32_t u293TxOk = 0;
 static volatile uint32_t uDrvTxOk = 0;
 static volatile uint32_t uDrvTxFail = 0;
 
@@ -131,12 +137,10 @@ static void ultraDriveSetModes(int offroad, int espOff, int boost) {
   if (offroad >= 0) {
     uOffroadOn = (offroad != 0);
     if (uOffroadOn) uEspOffOn = false;
-    u2b6Burst = 0;
   }
   if (espOff >= 0) {
     uEspOffOn = (espOff != 0);
     if (uEspOffOn) uOffroadOn = false;
-    u2b6Burst = 0;
   }
   if (boost >= 0) {
     uBoostOn = (boost != 0);
@@ -304,31 +308,62 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  // 0x2B6 Off-Road / ESP Off echo on CHASSIS (3 rounds x 2 frames)
-  if (bus == P4_CHASSIS && id == 0x2B6u && dlc >= 3u) {
+  // 0x2B6 ID2B6DI_chassisControlStatus (READ-ONLY feedback from Drive Inverter!):
+  //   DI_tractionControlModeUI : 4|3@1+ (0=Normal, 1=Slip Start, 5=Dyno, 6=Offroad)
+  if (bus == P4_BODY && id == 0x2B6u && dlc >= 2u) {
+    const uint8_t tcUi = (uint8_t)((data[0] >> 4) & 0x07u);
+    if (tcUi <= 6u) {
+      portENTER_CRITICAL(&ultraDrvMux);
+      uDiTcMode = tcUi;
+      portEXIT_CRITICAL(&ultraDrvMux);
+    }
+    return;
+  }
+
+  // 0x293 ID293UI_chassisControl on P4_BODY (REAL traction control command!):
+  //   UI_tractionControlMode   : 2|3@1+  (0=Normal, 1=SlipStart, 5=Dyno/ESP-Off, 6=Offroad)
+  //   UI_chassisControlCounter : 52|4@1+
+  //   UI_chassisControlChecksum: 56|8@1+ (teslaAdditiveChecksumPure(0x293))
+  if (bus == P4_BODY && id == 0x293u && dlc == 8u) {
+    if (data[7] != teslaAdditiveChecksumPure(0x293u, data)) return;
     portENTER_CRITICAL(&ultraDrvMux);
+    const bool isEcho = (u293LastTxMs != 0u && (uint32_t)(ms - u293LastTxMs) <= 120u &&
+                         memcmp(data, u293LastTx, 6u) == 0);
     const bool off = uOffroadOn, esp = uEspOffOn;
-    const uint8_t burst = u2b6Burst;
     portEXIT_CRITICAL(&ultraDrvMux);
-    if ((!off && !esp) || burst >= 3u) return;
+    if (isEcho || (!off && !esp)) return;
+
+    // Never override traction control during AP or Summon
+    portENTER_CRITICAL(&stateMux);
+    const bool apOrSummon = gateAPActive || gateSummoning;
+    portEXIT_CRITICAL(&stateMux);
+    if (apOrSummon) return;
+
+    const uint8_t targetTc = off ? 6u : 5u; // 6=Off-Road Assist (AWD), 5=Dyno/ESP-Off
+    if (((data[0] >> 2) & 0x07u) == targetTc) return;
+
     if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
     if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
         epoch != 0u && epoch == canTxBarrierState.epoch &&
-        (bus != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
+        (P4_BODY != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
       CanFrame out = {};
-      out.bus = P4_CHASSIS;
-      out.can_id = 0x2B6u;
-      out.can_dlc = dlc;
-      memcpy(out.data, data, dlc);
-      out.data[0] = off ? 0x60u : 0x46u;
-      out.data[1] = 0x00u;
-      out.data[2] = 0x00u;
-      const esp_err_t e1 = p4CanSendFrame(&out);
-      const esp_err_t e2 = p4CanSendFrame(&out);
-      if (e1 == ESP_OK || e2 == ESP_OK) {
-        uDrvTxOk += (e1 == ESP_OK ? 1u : 0u) + (e2 == ESP_OK ? 1u : 0u);
+      out.bus = P4_BODY;
+      out.can_id = 0x293u;
+      out.can_dlc = 8u;
+      memcpy(out.data, data, 8u);
+      out.data[0] = (uint8_t)((out.data[0] & 0xE3u) | ((targetTc & 0x07u) << 2));
+      const uint8_t nextCtr = (uint8_t)(((out.data[6] >> 4) + 1u) & 0x0Fu);
+      out.data[6] = (uint8_t)((out.data[6] & 0x0Fu) | (nextCtr << 4));
+      out.data[7] = 0u;
+      out.data[7] = teslaAdditiveChecksumPure(0x293u, out.data);
+      const esp_err_t err = p4CanSendFrame(&out);
+      if (err == ESP_OK) {
+        const uint32_t txNow = (uint32_t)millis();
         portENTER_CRITICAL(&ultraDrvMux);
-        if (u2b6Burst < 3u) u2b6Burst++;
+        memcpy(u293LastTx, out.data, 8u);
+        u293LastTxMs = txNow ? txNow : 1u;
+        u293TxOk++;
+        uDrvTxOk++;
         portEXIT_CRITICAL(&ultraDrvMux);
       } else {
         uDrvTxFail++;
@@ -406,7 +441,8 @@ static String ultraDriveStatsJson() {
     holdRemMs = el < lim ? (lim - el) : 0u;
   }
   const bool off = uOffroadOn, esp = uEspOffOn, bst = uBoostOn;
-  const uint8_t b2b6 = u2b6Burst;
+  const uint8_t diTc = uDiTcMode;
+  const uint32_t tx293 = u293TxOk;
   portEXIT_CRITICAL(&ultraDrvMux);
 
   portENTER_CRITICAL(&stateMux);
@@ -437,7 +473,8 @@ static String ultraDriveStatsJson() {
   jw.boolean("offroad", off);
   jw.boolean("espOff", esp);
   jw.boolean("boost", bst);
-  jw.u32("burst2b6", b2b6);
+  jw.u32("diTcMode", diTc);
+  jw.u32("tx293", tx293);
   jw.u32("txOk", uDrvTxOk);
   jw.u32("txFail", uDrvTxFail);
   jw.finish();
